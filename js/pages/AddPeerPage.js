@@ -326,11 +326,21 @@
         // without asking the wallet to send a duplicate transaction.
         var linked = await this.bounded(function () { return XidContract.read("getLinkedIdentities", [name, tld]); });
         if (!this.isCurrent(generation, address)) return false;
-        if (XidContract.peersFrom(linked).some(function (entry) { return entry.address === peer && entry.active === true; })) {
+        // The identity's anonymous mail membership (its RLN commitment)
+        // rides on the link, so linking stays one transaction.
+        var commitment = await this.rlnCommitment(peer);
+        if (!this.isCurrent(generation, address)) return false;
+        var existing = XidContract.peersFrom(linked).find(function (entry) { return entry.address === peer && entry.active === true; });
+        var relink = existing ? await this.missingCommitment(name, tld, peer, commitment) : false;
+        if (!this.isCurrent(generation, address)) return false;
+        if (existing && !relink) {
           this.chainLinked = true;
           this.startPolling();
         } else {
-          this.linkTx.run("linkIdentity", [name, tld, peer, "epixnet"], function () {
+          // Linking an address that is already linked keeps the link and
+          // replaces its commitment: an identity linked before memberships
+          // existed gets one this way.
+          this.linkTx.run("linkIdentity", [name, tld, peer, (existing && existing.label) || "epixnet", commitment], function () {
             if (!self.isCurrent(generation, address)) return;
             self.chainLinked = true;
             self.startPolling();
@@ -342,6 +352,26 @@
         if (this.isCurrent(generation, address)) { this.linkChecking = false; Page.render(); }
       }
       return false;
+    }
+
+    // The commitment this node derives for the identity, or "" when it gives
+    // none (an older node, or one that does not hold the identity).
+    async rlnCommitment(peer) {
+      try {
+        var res = await this.command("identityRlnCommitment", { auth_address: peer });
+        return res && !res.error && /^[0-9a-f]{64}$/.test(res.commitment || "") ? res.commitment : "";
+      } catch (e) { return ""; }
+    }
+
+    // True when an already linked identity lacks this commitment on chain.
+    // An unreadable chain counts as false: no wallet prompt it cannot justify.
+    async missingCommitment(name, tld, peer, commitment) {
+      if (!commitment) return false;
+      try {
+        var current = await this.bounded(function () { return Rest.identities(tld, name); });
+        var entry = ((current && current.identities) || []).find(function (i) { return i.address === peer && i.active; });
+        return !!entry && entry.rln_commitment !== commitment;
+      } catch (e) { return false; }
     }
 
     bounded(operation) {
