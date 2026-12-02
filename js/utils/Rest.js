@@ -92,6 +92,11 @@
       return this.get("/xid/v1/reverse_identity/" + encodeURIComponent(b32));
     },
 
+    // {identities: [{address, label, active, added_at, revoked_at, rln_commitment}]}
+    identities: function (tld, name) {
+      return this.get("/xid/v1/identities/" + encodeURIComponent(tld) + "/" + encodeURIComponent(name));
+    },
+
     // {records: [{record_type, value, ttl}]}
     dns: function (tld, name) {
       return this.get("/xid/v1/dns/" + encodeURIComponent(tld) + "/" + encodeURIComponent(name));
