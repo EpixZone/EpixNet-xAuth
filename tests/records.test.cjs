@@ -318,3 +318,58 @@ test('wallet changes clear the editor and ignore late transaction status and suc
   assert.equal(dns.records[0].value, 'current-record');
   assert.equal(reads, 1, 'the old success callback must not refresh records in the new account state');
 });
+
+// --- Linking carries the RLN commitment ----------------------------------
+
+const COMMITMENT = 'ab'.repeat(32);
+const LINK = new ethers.Interface(['function linkIdentity(string name, string tld, string identityAddress, string label, string rlnCommitment)']);
+
+async function settle() { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); }
+
+function linkSetup({ nodeCommitment, chainCommitment, linked, restFails } = {}) {
+  const ctx = setup();
+  const { c, page, address } = ctx;
+  c.Page.cmd = async method => method === 'identityRlnCommitment'
+    ? (nodeCommitment ? { commitment: nodeCommitment } : { error: 'this node does not hold that identity' })
+    : null;
+  c.Rest.identities = async () => {
+    if (restFails) throw new Error('REST down');
+    return { identities: [{ address, active: true, rln_commitment: chainCommitment || '' }] };
+  };
+  page.identities = linked ? [{ address, active: true }] : [];
+  page.linked.identityAddress = address;
+  page.linked.identityLabel = 'laptop';
+  return ctx;
+}
+
+function sentLink(simulations) {
+  const data = simulations.at(-1).data;
+  assert.equal(data.slice(0, 10), '0x7832ca39', 'the five-argument selector the chain expects');
+  return [...LINK.decodeFunctionData('linkIdentity', data)];
+}
+
+test('a hand link of an identity this node holds carries its commitment', async () => {
+  const { page, address, simulations } = linkSetup({ nodeCommitment: COMMITMENT });
+  await page.linked.handleLink(); await settle();
+  assert.deepEqual(sentLink(simulations), ['alice', 'epix', address, 'laptop', COMMITMENT]);
+});
+
+test('relinking an identity keeps the commitment already on chain', async () => {
+  const { page, address, simulations } = linkSetup({ linked: true, chainCommitment: COMMITMENT });
+  await page.linked.handleLink(); await settle();
+  assert.deepEqual(sentLink(simulations), ['alice', 'epix', address, 'laptop', COMMITMENT]);
+});
+
+test('a new identity this node does not hold links without a commitment', async () => {
+  const { page, address, simulations } = linkSetup();
+  await page.linked.handleLink(); await settle();
+  assert.deepEqual(sentLink(simulations), ['alice', 'epix', address, 'laptop', '']);
+});
+
+test('relinking refuses when the chain cannot say which commitment to keep', async () => {
+  const { page, simulations } = linkSetup({ linked: true, restFails: true });
+  await page.linked.handleLink(); await settle();
+  assert.equal(simulations.length, 0);
+  assert.match(page.linked.linkError, /mail membership/);
+  assert.match(text(page.linked.renderForm()), /Try again when the chain is reachable/);
+});

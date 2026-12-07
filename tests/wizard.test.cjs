@@ -201,6 +201,63 @@ test('a mined existing link resumes confirmation without a second transaction', 
   assert.equal(page.chainLinked, true); assert.equal(writes.length, 0);
 });
 
+const COMMITMENT = 'ab'.repeat(32);
+const withCommitment = (context, linkedRows, onChain) => {
+  context.XidContract.read = async () => linkedRows;
+  context.Rest.identities = async () => ({ identities: onChain ? [{ address: onChain.address, active: true, rln_commitment: onChain.commitment }] : [] });
+  context.Page.cmd = async (method, params) => method === 'identityRlnCommitment'
+    ? { auth_address: params.auth_address, commitment: COMMITMENT }
+    : method === 'identityList' ? { identities: [] } : null;
+};
+
+test('linking carries the identity\'s mail membership in the one link transaction', async () => {
+  const { context, page, peer, choose, writes } = setup(); await flush(); choose();
+  withCommitment(context, [], null);
+  await page.handleLink(); await flush();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].fn, 'linkIdentity');
+  assert.deepEqual([...writes[0].args], ['alice', 'epix', peer, 'epixnet', COMMITMENT]);
+  writes[0].done(); await flush();
+  assert.equal(writes.length, 1, 'no second transaction');
+  assert.equal(page.linkStatus, 'polling');
+});
+
+test('a node that gives no commitment still links, without one', async () => {
+  const { context, page, peer, choose, writes } = setup(); await flush(); choose();
+  withCommitment(context, [], null);
+  context.Page.cmd = async method => method === 'identityRlnCommitment' ? { error: 'Unknown command' } : null;
+  await page.handleLink(); await flush();
+  assert.deepEqual([...writes[0].args], ['alice', 'epix', peer, 'epixnet', '']);
+});
+
+test('an identity already linked with its membership needs no transaction', async () => {
+  const { context, page, peer, choose, writes } = setup(); await flush(); choose();
+  withCommitment(context, [{ address: peer, label: 'laptop', active: true }], { address: peer, commitment: COMMITMENT });
+  await page.handleLink(); await flush();
+  assert.equal(writes.length, 0);
+  assert.equal(page.chainLinked, true);
+  assert.equal(page.linkStatus, 'polling');
+});
+
+test('an identity linked before memberships existed is linked again with it, keeping its label', async () => {
+  const { context, page, peer, choose, writes } = setup(); await flush(); choose();
+  withCommitment(context, [{ address: peer, label: 'laptop', active: true }], { address: peer, commitment: '' });
+  await page.handleLink(); await flush();
+  assert.equal(writes.length, 1);
+  assert.deepEqual([...writes[0].args], ['alice', 'epix', peer, 'laptop', COMMITMENT]);
+  writes[0].done(); await flush();
+  assert.equal(page.linkStatus, 'polling');
+});
+
+test('an unreadable membership on an existing link sends no wallet prompt', async () => {
+  const { context, page, peer, choose, writes } = setup(); await flush(); choose();
+  withCommitment(context, [{ address: peer, active: true }], null);
+  context.Rest.identities = async () => { throw new Error('REST down'); };
+  await page.handleLink(); await flush();
+  assert.equal(writes.length, 0);
+  assert.equal(page.linkStatus, 'polling');
+});
+
 test('confirmation timeout never declares readiness or redirects, and retry sends no transaction', async () => {
   const { context, page, choose, advance, writes } = setup(); await flush(); choose(); page.chainLinked = true;
   context.Page.cmd = async method => method === 'identityList' ? { identities: [] } : null;

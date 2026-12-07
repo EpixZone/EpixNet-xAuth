@@ -11,7 +11,7 @@
     "function updateProfile(string name, string tld, string avatar, string bio) returns (bool success)",
     "function setDNSRecord(string name, string tld, uint16 recordType, string value, uint32 ttl) returns (bool success)",
     "function deleteDNSRecord(string name, string tld, uint16 recordType) returns (bool success)",
-    "function linkIdentity(string name, string tld, string identityAddress, string label) returns (bool success)",
+    "function linkIdentity(string name, string tld, string identityAddress, string label, string rlnCommitment) returns (bool success)",
     "function unlinkIdentity(string name, string tld, string identityAddress) returns (bool success)",
     "function setPrimaryName(string name, string tld) returns (bool success)",
     "function resolve(string name, string tld) view returns (address owner)",

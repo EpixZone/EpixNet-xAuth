@@ -260,7 +260,7 @@ test('an account change during simulation cannot send from a different wallet', 
 test('ordinary linking retains its simulation, wallet and receipt lifecycle without registration charges', async () => {
   const { c, calls } = setup();
   const statuses = [];
-  const receipt = await c.XidContract.write('linkIdentity', ['alice', 'epix', 'epix1identity', 'epixnet'], status => statuses.push(status));
+  const receipt = await c.XidContract.write('linkIdentity', ['alice', 'epix', 'epix1identity', 'epixnet', ''], status => statuses.push(status));
   assert.equal(receipt.status, 1);
   assert.deepEqual(statuses, ['simulating', 'pending', 'confirming', 'success']);
   assert.equal(calls.quotes, 0);

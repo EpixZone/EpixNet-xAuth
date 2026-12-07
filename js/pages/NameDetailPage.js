@@ -230,7 +230,9 @@
       this.addTx = new TxState();
       this.revokeTx = new TxState();
       this.prefilled = false;
-      this.handleToggle = this.handleToggle.bind(this);
+      this.checking = false;
+      this.linkError = "";
+      this.handleToggle =this.handleToggle.bind(this);
       this.handleCopy = this.handleCopy.bind(this);
       this.handleLinkVisitor = this.handleLinkVisitor.bind(this);
       this.handleLink = this.handleLink.bind(this);
@@ -244,6 +246,8 @@
       this.identityAddress = "";
       this.identityLabel = "";
       this.prefilled = false;
+      this.checking = false;
+      this.linkError = "";
       this.addTx.reset();
       this.revokeTx.reset();
     }
@@ -280,10 +284,46 @@
       return false;
     }
 
-    handleLink() {
+    // The RLN commitment (anonymous mail membership) to link with: this
+    // node's when it holds the identity, otherwise the one already on chain
+    // (linking again replaces it, so a label edit must carry it over),
+    // otherwise "". Throws when the address is linked and the chain cannot
+    // be read.
+    async commitmentFor(name, tld, address) {
+      var own = "";
+      try {
+        var res = await new Promise(function (resolve, reject) {
+          var timer = setTimeout(function () { reject(new Error("timeout")); }, 10000);
+          Promise.resolve(Page.cmd("identityRlnCommitment", { auth_address: address })).then(
+            function (value) { clearTimeout(timer); resolve(value); },
+            function (err) { clearTimeout(timer); reject(err); });
+        });
+        if (res && !res.error && /^[0-9a-f]{64}$/.test(res.commitment || "")) own = res.commitment;
+      } catch (e) { own = ""; }
+      if (own) return own;
+      if (!this.page.identities.some(function (p) { return p.address === address && p.active; })) return "";
+      var current = await Rest.identities(tld, name);
+      var entry = ((current && current.identities) || []).find(function (i) { return i.address === address && i.active; });
+      return (entry && entry.rln_commitment) || "";
+    }
+
+    async handleLink() {
       var self = this, page = this.page;
-      if (!this.identityAddress || this.addTx.isBusy) return false;
-      this.addTx.run("linkIdentity", [page.name, page.tld, this.identityAddress, this.identityLabel], function () {
+      if (!this.identityAddress || this.addTx.isBusy || this.checking) return false;
+      var name = page.name, tld = page.tld, address = this.identityAddress, label = this.identityLabel;
+      this.checking = true;
+      this.linkError = "";
+      Page.render();
+      var commitment = null;
+      try { commitment = await this.commitmentFor(name, tld, address); } catch (e) { commitment = null; }
+      this.checking = false;
+      if (page.name !== name || page.tld !== tld) { Page.render(); return false; }
+      if (commitment === null) {
+        this.linkError = "Could not read this identity's mail membership from the chain, and linking it again without it would remove it. Try again when the chain is reachable.";
+        Page.render();
+        return false;
+      }
+      this.addTx.run("linkIdentity", [name, tld, address, label, commitment], function () {
         // Tell the wrapper (an iframe overlay listens) that the identity landed.
         if (page.linkIdentityParam) {
           window.parent.postMessage({ type: "xid-identity-linked", address: page.linkIdentityParam }, "*");
@@ -332,8 +372,9 @@
           h("div", [h("label.field", { for: "identity-address" }, "Identity Address"), h("input.input", { id: "identity-address", type: "text", value: this.identityAddress, placeholder: "0x... or epix1...", oninput: this.handleAddressInput })]),
           h("div", [h("label.field", { for: "identity-label" }, "Label (optional)"), h("input.input", { id: "identity-label", type: "text", value: this.identityLabel, placeholder: "laptop, server, etc.", oninput: this.handleLabelInput })])
         ]),
-        h("button.btn.btn-primary", { type: "button", onclick: this.handleLink, disabled: tx.isBusy || !this.identityAddress },
-          tx.isPending ? "Confirming..." : tx.isConfirming ? "Waiting for tx..." : "Link Identity"),
+        h("button.btn.btn-primary", { type: "button", onclick: this.handleLink, disabled: tx.isBusy || this.checking || !this.identityAddress },
+          this.checking ? "Checking..." : tx.isPending ? "Confirming..." : tx.isConfirming ? "Waiting for tx..." : "Link Identity"),
+        this.linkError ? h("div.msg.msg-err", { role: "alert" }, this.linkError) : null,
         txLine("Tx: ", tx),
         errLine(tx)
       ]);
