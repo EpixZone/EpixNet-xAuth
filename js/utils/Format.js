@@ -35,6 +35,18 @@
       try { return epix(s, locale, fractionDigits); } catch (e) { return String(s); }
     },
 
+    // A rounded display amount with at most `digits` decimals (default 4), for
+    // balances and fee estimates. A small non-zero amount never shows as 0.
+    amount: function (s, digits) {
+      var d = digits === undefined ? 4 : digits;
+      try {
+        var value = integer(s);
+        var text = epix(value, undefined, d);
+        if (value > 0n && !/[1-9]/.test(text)) return "< " + epix(10n ** BigInt(18 - d), undefined, d);
+        return text;
+      } catch (e) { return String(s); }
+    },
+
     // Invalid data is unavailable, never a fabricated zero balance.
     burned: function (s, locale, fractionDigits) {
       try { return epix(s, locale, fractionDigits); } catch (e) { return "Unavailable"; }

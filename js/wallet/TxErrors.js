@@ -13,6 +13,8 @@
   }
 
   function epix(value) {
+    // Rounded like the cost panel, so a message does not show 18 decimals.
+    if (window.Format && Format.amount) return Format.amount(value);
     var amount = BigInt(value), scale = 1000000000000000000n;
     var fraction = (amount % scale).toString().padStart(18, "0").replace(/0+$/, "");
     var decimal = new Intl.NumberFormat().formatToParts(1.1).find(function (part) { return part.type === "decimal"; }).value;
