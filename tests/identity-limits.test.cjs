@@ -302,26 +302,144 @@ function errors(withContract) {
   return load(context, withContract ? ['wallet/TxErrors.js', 'wallet/XidContract.js'] : ['wallet/TxErrors.js']).TxErrors;
 }
 
+// The exact texts EpixChain feat/xid-identity-limits returns (x/xid/keeper
+// state.go and msg_server.go, x/xid/types validation.go), as the precompile
+// reverts with them.
+const CHAIN = {
+  full: 'execution reverted: alice.epix has 32 identity records, the maximum is 32; remove a revoked identity first: too many linked identities',
+  active: 'execution reverted: identity epix1abc of alice.epix is active; unlink it before removing it: identity is not revoked',
+  label: 'execution reverted: identity label is too long: 65 bytes, the maximum is 64: invalid linked identity',
+  address: 'execution reverted: identity address is too long: 129 bytes, the maximum is 128: invalid linked identity',
+  gone: 'execution reverted: identity epix1abc not found for alice.epix: linked identity not found',
+  unlinked: 'execution reverted: identity epix1abc is already unlinked for alice.epix: linked identity not found'
+};
+
 test('the four chain identity errors read as plain messages', () => {
   const TxErrors = errors(true);
   const cases = [
-    [{ code: 'CALL_EXCEPTION', reason: 'too many linked identities: alice.epix has 32 identity records (max 32); remove a revoked identity first' },
-      'This name already has the most identity records it can hold (32). Remove a revoked identity to free a slot, then try again.'],
-    [new Error('execution reverted: identity is not revoked: epix1abc is still active'),
+    [{ code: 'CALL_EXCEPTION', reason: CHAIN.full.replace('execution reverted: ', '') },
+      'This name already has the most identity records it can hold (32). Remove a revoked identity, or revoke one and then remove it, to free a slot.'],
+    [new Error(CHAIN.active),
       'Only a revoked identity can be removed. Revoke it first, then remove it.'],
-    [{ code: 'UNKNOWN_ERROR', error: { message: 'execution reverted: invalid identity: identity label is too long (max 64 bytes)' } },
+    [{ code: 'UNKNOWN_ERROR', error: { message: CHAIN.label } },
       'The label is too long. Use up to 64 bytes.'],
-    [{ shortMessage: 'transaction failed', info: { error: { message: 'identity address is too long (max 128 bytes): invalid identity' } } },
-      'The identity address is too long. It can be up to 128 bytes.']
+    [{ shortMessage: 'transaction failed', info: { error: { message: CHAIN.address } } },
+      'The identity address is too long. It can be up to 128 bytes.'],
+    [new Error(CHAIN.gone), 'This identity is no longer on this name. It may have been removed already.'],
+    [new Error(CHAIN.unlinked), 'This identity is already revoked. Refresh the list to see it.']
   ];
   for (const [error, expected] of cases) assert.equal(TxErrors.friendly(error), expected);
   // The raw chain text stays available under Technical details.
   assert.match(TxErrors.extract(cases[0][0]), /too many linked identities/);
+  assert.equal(TxErrors.extract(new Error(CHAIN.label)), CHAIN.label.replace('execution reverted: ', ''));
+  assert.equal(TxErrors.mentions(new Error(CHAIN.full), /too many linked identities/), true);
+  assert.equal(TxErrors.mentions(null, /too many linked identities/), false);
 });
 
 test('identity error messages still read well without the contract loaded', () => {
   const TxErrors = errors(false);
-  assert.equal(TxErrors.friendly({ reason: 'too many linked identities' }), 'This name already has the most identity records it can hold. Remove a revoked identity to free a slot, then try again.');
+  assert.equal(TxErrors.friendly({ reason: 'too many linked identities' }), 'This name already has the most identity records it can hold. Remove a revoked identity, or revoke one and then remove it, to free a slot.');
   assert.equal(TxErrors.friendly({ reason: 'identity label is too long' }), 'The label is too long.');
   assert.equal(TxErrors.friendly({ code: 'ACTION_REJECTED', reason: 'too many linked identities' }), 'You cancelled the wallet request. Nothing was submitted.');
+});
+
+// A name page whose writes go through `write` instead of the node.
+function writingPage(write) {
+  const t = namePage();
+  t.c.XidContract.write = write;
+  t.c.Rest.cosmosTxHash = async () => null;
+  t.c.Chain.evmTxUrl = hash => 'https://scan.example/tx/' + hash;
+  return t;
+}
+const HASH = '0x' + '7'.repeat(64);
+const open = (linked, address) => linked.handleRemoveClick({ currentTarget: { getAttribute: () => address } });
+
+test('Remove shows the wallet and confirming labels while it runs', async () => {
+  let finish;
+  const { page, linked, peer } = writingPage((fn, args, onStatus) => {
+    onStatus('pending');
+    return new Promise(resolve => { finish = () => { onStatus('success', HASH); resolve({ status: 1 }); }; });
+  });
+  page.identities = [peer(0, true), peer(1, false)];
+  open(linked, peer(1, false).address);
+  linked.handleRemoveConfirm(); await flush();
+  let tree = linked.render();
+  assert.equal(buttons(tree, 'Confirm in wallet...').length, 1);
+  assert.equal(buttons(tree, 'Confirm in wallet...')[0].properties.disabled, true);
+  assert.equal(buttons(tree, 'Keep it')[0].properties.disabled, true, 'cannot cancel while the wallet is open');
+  linked.removeTx.status = 'confirming';
+  tree = linked.render();
+  assert.equal(buttons(tree, 'Removing...').length, 1);
+  page.loadIdentities = () => {};
+  finish(); await flush();
+  assert.equal(linked.removeTx.isSuccess, true);
+});
+
+test('a rejected wallet prompt leaves the confirmation open and sends nothing else', async () => {
+  const writes = [];
+  const { page, linked, peer } = writingPage(async (fn, args, onStatus) => {
+    writes.push(fn);
+    onStatus('pending');
+    throw Object.assign(new Error('user rejected action'), { code: 'ACTION_REJECTED' });
+  });
+  let reloads = 0;
+  page.loadIdentities = () => { reloads++; };
+  page.identities = [peer(0, true), peer(1, false)];
+  open(linked, peer(1, false).address);
+  linked.handleRemoveConfirm(); await flush();
+  assert.deepEqual(writes, ['removeIdentity']);
+  assert.equal(linked.confirmRemove, peer(1, false).address, 'the confirmation stays open');
+  const tree = linked.render();
+  const confirm = nodes(tree).find(node => node.vnodeSelector === 'div.identity-confirm.stack-sm');
+  assert.match(text(confirm), /You cancelled the wallet request. Nothing was submitted./);
+  assert.equal(buttons(confirm, 'Remove identity')[0].properties.disabled, false, 'it can be tried again');
+  assert.equal(reloads, 0);
+  assert.doesNotMatch(text(tree), /Identity removed/);
+});
+
+test('removing an identity that is already gone refreshes the list and says so', async () => {
+  const { page, linked, peer } = writingPage(async () => { throw new Error(CHAIN.gone); });
+  let reloads = 0;
+  page.loadIdentities = () => { reloads++; page.identities = [peer(0, true)]; };
+  page.identities = [peer(0, true), peer(1, false)];
+  open(linked, peer(1, false).address);
+  linked.handleRemoveConfirm(); await flush();
+  assert.equal(reloads, 1);
+  assert.equal(linked.confirmRemove, '');
+  const shown = text(linked.render());
+  assert.match(shown, /This identity was already removed. The list is now up to date./);
+  assert.doesNotMatch(shown, /Its slot is free/);
+});
+
+test('the removal note goes away once the owner links or revokes another identity', async () => {
+  const { page, linked, peer, addr } = writingPage(async (fn, args, onStatus) => { onStatus('confirming', HASH); onStatus('success', HASH); return { status: 1 }; });
+  page.loadIdentities = () => {};
+  page.identities = [peer(0, true), peer(1, false)];
+  open(linked, peer(1, false).address);
+  linked.handleRemoveConfirm(); await flush();
+  assert.match(text(linked.render()), /Identity removed. Its slot is free./);
+  linked.adding = true;
+  linked.identityAddress = addr(50);
+  await linked.handleLink(); await flush();
+  assert.doesNotMatch(text(linked.render()), /Identity removed/, 'gone after a link');
+
+  open(linked, peer(1, false).address);
+  linked.handleRemoveConfirm(); await flush();
+  assert.match(text(linked.render()), /Identity removed/);
+  linked.unlink(peer(0, true).address); await flush();
+  assert.doesNotMatch(text(linked.render()), /Identity removed/, 'gone after a revoke');
+});
+
+test('a link the chain refuses as full reloads the list so the limit message takes over', async () => {
+  const { page, linked, fill, addr } = writingPage(async () => { throw new Error(CHAIN.full); });
+  fill(31, 1);
+  let reloads = 0;
+  page.loadIdentities = () => { reloads++; fill(32, 1); };
+  linked.adding = true;
+  linked.identityAddress = addr(80);
+  await linked.handleLink(); await flush();
+  assert.equal(reloads, 1);
+  const form = text(linked.render());
+  assert.match(form, /32 of 32 identity records, the most it can hold/);
+  assert.doesNotMatch(form, /most identity records it can hold \(32\)/, 'the limit message is not shown twice');
 });

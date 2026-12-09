@@ -6,7 +6,8 @@
  * Serves this checkout from a local static server and blocks every other
  * request. Chain reads, the wallet address and transaction results are set
  * inside the page; nothing is signed or sent. Checks the record count, the
- * Remove confirmation, the limit message and a mapped chain error at 390px
+ * Remove confirmation, a removal the chain takes, a record already removed
+ * elsewhere, the limit message and a mapped chain error at 390px
  * and 1280px, light and dark, for overflow and page errors, and saves a
  * screenshot of the identities card for each.
  */
@@ -58,10 +59,19 @@ function installFixture({ count, revoked }) {
     if (fn === 'getLinkedIdentities') return [list.map(r => r.address), list.map(r => r.label), list.map(r => r.addedAt), list.map(r => r.active), list.map(r => r.revokedAt), list.map(r => r.revokedAtTime)];
     throw new Error('Unexpected read ' + fn);
   };
-  XidContract.write = async (fn, args) => {
-    window.__fixture.writes.push(fn);
-    if (window.__fixture.writeError) throw new Error(window.__fixture.writeError);
-    throw new Error('This test does not send transactions');
+  // Nothing is signed. With `confirm` set, a write acts as if the chain took
+  // it: the fixture rows change the way the chain would change them.
+  XidContract.write = async (fn, args, onStatus) => {
+    const fixture = window.__fixture;
+    fixture.writes.push(fn);
+    if (fixture.writeError) throw new Error(fixture.writeError);
+    if (!fixture.confirm) throw new Error('This test does not send transactions');
+    const hash = '0x' + (fixture.writes.length).toString(16).padStart(64, '7');
+    onStatus('confirming', hash);
+    if (fn === 'removeIdentity') fixture.rows = fixture.rows.filter(r => r.address !== args[2]);
+    if (fn === 'unlinkIdentity') fixture.rows = fixture.rows.map(r => (r.address === args[2] ? { ...r, active: false, revokedAt: 1600000n, revokedAtTime: 1765281600n } : r));
+    onStatus('success', hash);
+    return { status: 1, hash };
   };
   Page.setUrl('Name/epix/alice');
 }
@@ -120,13 +130,39 @@ async function check(t, label, width, theme) {
         await t.page.getByRole('button', { name: /^Remove revoked identity/ }).first().click();
         assert.match(await t.page.locator('.identity-confirm').innerText(), /never to another name/);
         await check(t, 'identities-confirm', width, theme);
-        await t.page.evaluate(() => { window.__fixture.writeError = 'execution reverted: identity is not revoked'; });
+        // The exact text the chain reverts with.
+        await t.page.evaluate(() => { window.__fixture.writeError = 'execution reverted: identity epix1abc of alice.epix is active; unlink it before removing it: identity is not revoked'; });
         await t.page.getByRole('button', { name: 'Remove identity', exact: true }).click();
         await t.page.locator('.identity-confirm .registration-error').waitFor();
         assert.match(await t.page.locator('.identity-confirm .registration-error').innerText(), /Only a revoked identity can be removed/);
         await check(t, 'identities-remove-error', width, theme);
         await t.page.getByRole('button', { name: 'Keep it', exact: true }).click();
         await t.page.locator('.identity-confirm').waitFor({ state: 'detached' });
+
+        // A removal the chain takes: the record leaves the list and the
+        // count drops.
+        await t.page.evaluate(() => { window.__fixture.writeError = ''; window.__fixture.confirm = true; });
+        await t.page.getByRole('button', { name: /^Remove revoked identity/ }).first().click();
+        await t.page.getByRole('button', { name: 'Remove identity', exact: true }).click();
+        await t.page.locator('.identity-removed').waitFor();
+        assert.match(await t.page.locator('.identity-removed').innerText(), /Identity removed. Its slot is free./);
+        assert.match(await t.page.locator('.identity-count').innerText(), /^5 of 32 identity records$/);
+        await check(t, 'identities-removed', width, theme);
+        // Revoking another identity clears the note, since the slot count
+        // it spoke about is no longer the latest news.
+        await t.page.getByRole('button', { name: 'Revoke', exact: true }).first().click();
+        await t.page.locator('.identity-removed').waitFor({ state: 'detached' });
+        assert.deepEqual(await t.page.evaluate(() => window.__fixture.writes), ['removeIdentity', 'removeIdentity', 'unlinkIdentity']);
+
+        // Removing a record another tab already removed refreshes the list.
+        await t.page.evaluate(() => { window.__fixture.writeError = 'execution reverted: identity epix1abc not found for alice.epix: linked identity not found'; });
+        const gone = await t.page.getByRole('button', { name: /^Remove revoked identity/ }).first().getAttribute('data-address');
+        await t.page.getByRole('button', { name: /^Remove revoked identity/ }).first().click();
+        await t.page.evaluate(address => { window.__fixture.rows = window.__fixture.rows.filter(r => r.address !== address); }, gone);
+        await t.page.getByRole('button', { name: 'Remove identity', exact: true }).click();
+        await t.page.locator('.identity-removed').waitFor();
+        assert.match(await t.page.locator('.identity-removed').innerText(), /already removed/);
+        assert.equal(await t.page.locator('.identity-confirm').count(), 0);
         assert.deepEqual(t.errors, [], 'No browser exceptions');
       } finally { await t.context.close(); }
 

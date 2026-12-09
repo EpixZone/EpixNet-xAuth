@@ -246,6 +246,7 @@
       this.removeTx = new TxState();
       this.confirmRemove = "";
       this.removedAddress = "";
+      this.removedNote = "";
       this.prefilled = false;
       this.checking = false;
       this.linkError = "";
@@ -263,10 +264,17 @@
       this.checking = false;
       this.linkError = "";
       this.confirmRemove = "";
-      this.removedAddress = "";
+      this.clearRemoved();
       this.addTx.reset();
       this.revokeTx.reset();
       this.removeTx.reset();
+    }
+
+    // Drop the note from the last removal. It is about the list as it was,
+    // so it goes once the owner links or revokes another identity.
+    clearRemoved() {
+      this.removedAddress = "";
+      this.removedNote = "";
     }
 
     // The record limit message for linking `address`, or "". Skipped while
@@ -347,6 +355,7 @@
       if (blocked) { this.linkError = blocked; Page.render(); return false; }
       this.checking = true;
       this.linkError = "";
+      this.clearRemoved();
       Page.render();
       var commitment = null;
       try { commitment = await this.commitmentFor(name, tld, address); } catch (e) { commitment = null; }
@@ -366,6 +375,13 @@
         self.identityAddress = "";
         self.identityLabel = "";
         page.loadIdentities();
+      }).then(function (receipt) {
+        // The list this page holds was out of date (another tab or device
+        // filled the name). Read it again so the limit message shows the
+        // right advice.
+        if (!receipt && TxErrors.mentions(self.addTx.error, /too many linked identities/i) && page.name === name && page.tld === tld) {
+          page.loadIdentities();
+        }
       });
       return false;
     }
@@ -377,6 +393,7 @@
     unlink(addr) {
       var page = this.page;
       if (this.revokeTx.isBusy || this.removeTx.isBusy) return false;
+      this.clearRemoved();
       this.revokeTx.run("unlinkIdentity", [page.name, page.tld, addr], function () { page.loadIdentities(); });
       return false;
     }
@@ -386,7 +403,7 @@
     handleRemoveClick(e) {
       if (this.removeTx.isBusy) return false;
       this.confirmRemove = e.currentTarget.getAttribute("data-address");
-      this.removedAddress = "";
+      this.clearRemoved();
       this.removeTx.reset();
       Page.render();
       return false;
@@ -409,8 +426,19 @@
         if (page.name !== name || page.tld !== tld) return;
         self.confirmRemove = "";
         self.removedAddress = addr;
+        self.removedNote = "Identity removed. Its slot is free.";
         if (self.linkError) self.linkError = "";
         page.loadIdentities();
+      }).then(function (receipt) {
+        // Already removed somewhere else: the item is about to leave the
+        // list, so say so outside it.
+        if (receipt || !TxErrors.mentions(self.removeTx.error, /linked identity not found/i)) return;
+        if (page.name !== name || page.tld !== tld) return;
+        self.confirmRemove = "";
+        self.removedAddress = addr;
+        self.removedNote = "This identity was already removed. The list is now up to date.";
+        page.loadIdentities();
+        Page.render();
       });
       return false;
     }
@@ -462,7 +490,8 @@
           this.checking ? "Checking..." : tx.isPending ? "Confirming..." : tx.isConfirming ? "Waiting for tx..." : "Link Identity"),
         this.linkError && this.linkError !== blocked ? h("div.msg.msg-err", { key: "identity-link-error", role: "alert" }, this.linkError) : null,
         txLine("Tx: ", tx),
-        errBox(tx, "identity-link-tx-error")
+        // At the limit the message above already says what to do.
+        full && TxErrors.mentions(tx.error, /too many linked identities/i) ? null : errBox(tx, "identity-link-tx-error")
       ]);
     }
 
@@ -537,7 +566,7 @@
           txLine("Revoke tx: ", this.revokeTx),
           errBox(this.revokeTx, "identity-revoke-error"),
           this.removedAddress ? h("div.identity-removed", { key: "identity-removed", role: "status" }, [
-            h("p.text-ok", "Identity removed. Its slot is free."),
+            h("p.text-ok", this.removedNote),
             txLine("Remove tx: ", this.removeTx)
           ]) : null
         ]);
