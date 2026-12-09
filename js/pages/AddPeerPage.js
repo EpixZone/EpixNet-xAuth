@@ -49,6 +49,7 @@
       this.baselineRecorded = null;
       this.linkStatus = "idle";
       this.linkError = "";
+      this.linkFull = false;
       this.pollSeq = 0;
       this.pollTimer = null;
       this.timeoutTimer = null;
@@ -109,6 +110,7 @@
       this.baselineRecorded = null;
       this.linkStatus = "idle";
       this.linkError = "";
+      this.linkFull = false;
       if (Wallet.address) {
         this.loadNames();
         this.loadPrimary();
@@ -213,6 +215,7 @@
       this.selectionConfirmed = false;
       this.linkTx = new TxState();
       this.linkError = "";
+      this.linkFull = false;
       Page.render();
       return false;
     }
@@ -320,12 +323,20 @@
       var name = this.selectedName, tld = this.selectedTld, peer = this.peerAddress;
       this.linkChecking = true;
       this.linkError = "";
+      this.linkFull = false;
       Page.render();
       try {
         // A refreshed or retried wizard can continue an already-mined link
         // without asking the wallet to send a duplicate transaction.
         var linked = await this.bounded(function () { return XidContract.read("getLinkedIdentities", [name, tld]); });
         if (!this.isCurrent(generation, address)) return false;
+        // A full name refuses a new identity. Say so before the wallet opens.
+        var full = XidContract.linkLimitError(XidContract.peersFrom(linked), peer);
+        if (full) {
+          this.linkError = full;
+          this.linkFull = true;
+          return false;
+        }
         // The identity's anonymous mail membership (its RLN commitment)
         // rides on the link, so linking stays one transaction.
         var commitment = await this.rlnCommitment(peer);
@@ -590,9 +601,12 @@
         !this.validPeer() ? h("div.msg.msg-err", { role: "alert" }, "This link has no valid EpixNet identity address. Return to your xite and start Connect xID again.") : null,
         ready ? h("div.msg.msg-ok", { role: "status" }, this.redirectTimer ? "Your identity is saved on this node. Returning to " + this.originLabel() + "..." : "Your identity is saved on this node. You can return and select it on your xite.") : null,
         polling ? h("div.spin-row", { role: "status" }, [h("div.spinner.spinner-sm"), h("span", "Confirming your identity with the node...")]) : null,
-        this.linkError ? h("div.msg.msg-err", { role: "alert" }, this.linkError) : null,
+        this.linkError ? h("div.msg.msg-err.stack-sm", { role: "alert" }, [
+          h("p", this.linkError),
+          this.linkFull ? h("a.text-link", { href: Page.nameUrl(this.selectedTld, this.selectedName), target: "_blank", rel: "noopener noreferrer" }, "Manage identities for " + this.selectedName + "." + this.selectedTld) : null
+        ]) : null,
         RegistrationCard.error(tx),
-        !this.chainLinked ? h("button.btn.btn-primary.btn-block", { type: "button", onclick: this.handleLink, disabled: tx.isBusy || this.linkChecking || !this.validPeer() }, this.linkChecking ? "Checking existing link..." : tx.isPending ? "Confirm link in wallet..." : tx.isConfirming ? "Linking identity..." : "Link identity") : null,
+        !this.chainLinked ? h("button.btn.btn-primary.btn-block", { type: "button", onclick: this.handleLink, disabled: tx.isBusy || this.linkChecking || !this.validPeer() }, this.linkChecking ? "Checking existing link..." : tx.isPending ? "Confirm link in wallet..." : tx.isConfirming ? "Linking identity..." : this.linkFull ? "Check again" : "Link identity") : null,
         this.chainLinked && !polling && !ready ? h("button.btn.btn-primary.btn-block", { type: "button", onclick: this.handleRetryConfirmation }, "Retry confirmation") : null,
         this.chainLinked && this.returnTo ? h("button.btn.btn-block", { type: "button", onclick: this.handleReturn }, "Return to " + this.originLabel()) : null,
         this.linkStatus === "error" && this.returnTo ? h("p.dim.small", "If you return now, choose " + this.selectedName + "." + this.selectedTld + " in the xite's identity picker. You do not need to register again.") : null

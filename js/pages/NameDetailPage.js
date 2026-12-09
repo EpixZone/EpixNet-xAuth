@@ -13,6 +13,20 @@
     return tx.errorText ? h("p.text-err.small", { role: "alert" }, tx.errorText) : null;
   }
 
+  // A failed write in plain words, with the chain's own text under
+  // Technical details (the same box the registration card uses).
+  function errBox(tx, key) {
+    if (!tx.errorText) return null;
+    var friendly = tx.friendlyErrorText || tx.errorText;
+    return h("div.registration-error.msg.msg-err.stack-sm", { key: key, role: "alert" }, [
+      h("p", friendly),
+      tx.errorDetails && tx.errorDetails !== friendly ? h("details", [
+        h("summary", "Technical details"),
+        h("pre.registration-technical", tx.errorDetails)
+      ]) : null
+    ]);
+  }
+
   class ProfileSection {
     constructor(page) {
       this.page = page;
@@ -229,16 +243,16 @@
       this.copyTimer = null;
       this.addTx = new TxState();
       this.revokeTx = new TxState();
+      this.removeTx = new TxState();
+      this.confirmRemove = "";
+      this.removedAddress = "";
       this.prefilled = false;
       this.checking = false;
       this.linkError = "";
-      this.handleToggle =this.handleToggle.bind(this);
-      this.handleCopy = this.handleCopy.bind(this);
-      this.handleLinkVisitor = this.handleLinkVisitor.bind(this);
-      this.handleLink = this.handleLink.bind(this);
-      this.handleAddressInput = this.handleAddressInput.bind(this);
-      this.handleLabelInput = this.handleLabelInput.bind(this);
-      this.handleRevokeClick = this.handleRevokeClick.bind(this);
+      ["handleToggle", "handleCopy", "handleLinkVisitor", "handleLink", "handleAddressInput", "handleLabelInput",
+        "handleRevokeClick", "handleRemoveClick", "handleRemoveCancel", "handleRemoveConfirm", "handleShowRevoked"].forEach(function (key) {
+        this[key] = this[key].bind(this);
+      }, this);
     }
 
     reset() {
@@ -248,8 +262,24 @@
       this.prefilled = false;
       this.checking = false;
       this.linkError = "";
+      this.confirmRemove = "";
+      this.removedAddress = "";
       this.addTx.reset();
       this.revokeTx.reset();
+      this.removeTx.reset();
+    }
+
+    // The record limit message for linking `address`, or "". Skipped while
+    // the list is unknown; the chain check before the wallet still applies.
+    limitReason(address) {
+      var page = this.page;
+      return page.identitiesLoading || page.identitiesError ? "" : XidContract.linkLimitError(page.identities, address);
+    }
+
+    // Why a link would be refused, or "": the record limit first, then the
+    // label and address lengths the chain checks.
+    linkBlockedReason(address, label) {
+      return this.limitReason(address) || XidContract.identityInputError(address, label);
     }
 
     // `?linkIdentity=` pre-fills and opens the form once the owner is known.
@@ -263,8 +293,8 @@
     }
 
     handleToggle() { this.adding = !this.adding; Page.render(); return false; }
-    handleAddressInput(e) { this.identityAddress = e.target.value; Page.render(); }
-    handleLabelInput(e) { this.identityLabel = e.target.value; }
+    handleAddressInput(e) { this.identityAddress = e.target.value; this.linkError = ""; Page.render(); }
+    handleLabelInput(e) { this.identityLabel = e.target.value; this.linkError = ""; Page.render(); }
 
     handleCopy() {
       var self = this;
@@ -311,6 +341,10 @@
       var self = this, page = this.page;
       if (!this.identityAddress || this.addTx.isBusy || this.checking) return false;
       var name = page.name, tld = page.tld, address = this.identityAddress, label = this.identityLabel;
+      // Stop here, before any node command or wallet prompt, when the chain
+      // would refuse the link anyway.
+      var blocked = this.linkBlockedReason(address, label);
+      if (blocked) { this.linkError = blocked; Page.render(); return false; }
       this.checking = true;
       this.linkError = "";
       Page.render();
@@ -342,8 +376,52 @@
 
     unlink(addr) {
       var page = this.page;
-      if (this.revokeTx.isBusy) return false;
+      if (this.revokeTx.isBusy || this.removeTx.isBusy) return false;
       this.revokeTx.run("unlinkIdentity", [page.name, page.tld, addr], function () { page.loadIdentities(); });
+      return false;
+    }
+
+    // Remove asks first: it cannot be undone, and it changes what the key's
+    // old content shows.
+    handleRemoveClick(e) {
+      if (this.removeTx.isBusy) return false;
+      this.confirmRemove = e.currentTarget.getAttribute("data-address");
+      this.removedAddress = "";
+      this.removeTx.reset();
+      Page.render();
+      return false;
+    }
+
+    handleRemoveCancel() {
+      if (this.removeTx.isBusy) return false;
+      this.confirmRemove = "";
+      this.removeTx.reset();
+      Page.render();
+      return false;
+    }
+
+    handleRemoveConfirm() {
+      var self = this, page = this.page, addr = this.confirmRemove;
+      var peer = page.identities.find(function (p) { return p.address === addr; });
+      if (!addr || !peer || peer.active || !page.isOwner() || this.removeTx.isBusy || this.revokeTx.isBusy) return false;
+      var name = page.name, tld = page.tld;
+      this.removeTx.run("removeIdentity", [name, tld, addr], function () {
+        if (page.name !== name || page.tld !== tld) return;
+        self.confirmRemove = "";
+        self.removedAddress = addr;
+        if (self.linkError) self.linkError = "";
+        page.loadIdentities();
+      });
+      return false;
+    }
+
+    // From the limit message to the first revoked identity's Remove button.
+    handleShowRevoked() {
+      var target = typeof document !== "undefined" && document.getElementById("identity-remove-first");
+      if (target) {
+        target.scrollIntoView({ block: "center", behavior: "smooth" });
+        target.focus({ preventScroll: true });
+      }
       return false;
     }
 
@@ -366,37 +444,82 @@
     }
 
     renderForm() {
-      var tx = this.addTx;
-      return h("div.subcard.stack-sm", { style: "margin-bottom:16px" }, [
+      var tx = this.addTx, page = this.page;
+      var limit = this.limitReason(this.identityAddress), full = !!limit;
+      var blocked = limit || XidContract.identityInputError(this.identityAddress, this.identityLabel);
+      var slots = XidContract.identitySlots(page.identities);
+      return h("div.subcard.stack-sm", { key: "identity-form", style: "margin-bottom:16px" }, [
         h("div.grid-2", [
-          h("div", [h("label.field", { for: "identity-address" }, "Identity Address"), h("input.input", { id: "identity-address", type: "text", value: this.identityAddress, placeholder: "0x... or epix1...", oninput: this.handleAddressInput })]),
+          h("div", [h("label.field", { for: "identity-address" }, "Identity Address"), h("input.input", { id: "identity-address", type: "text", value: this.identityAddress, placeholder: "0x... or epix1...", oninput: this.handleAddressInput, "aria-describedby": blocked ? "identity-link-blocked" : undefined })]),
           h("div", [h("label.field", { for: "identity-label" }, "Label (optional)"), h("input.input", { id: "identity-label", type: "text", value: this.identityLabel, placeholder: "laptop, server, etc.", oninput: this.handleLabelInput })])
         ]),
-        h("button.btn.btn-primary", { type: "button", onclick: this.handleLink, disabled: tx.isBusy || this.checking || !this.identityAddress },
+        blocked ? h("div.msg.msg-warn.stack-sm.identity-limit", { key: "identity-link-blocked", id: "identity-link-blocked", role: "status" }, [
+          h("p", blocked),
+          full && slots.revoked > 0 ? h("button.btn.btn-sm", { type: "button", onclick: this.handleShowRevoked }, "Show revoked identities") : null,
+          full ? h("p.small", "Linking an address this name already lists (to change its label or turn it back on) still works.") : null
+        ]) : null,
+        h("button.btn.btn-primary", { type: "button", onclick: this.handleLink, disabled: tx.isBusy || this.checking || !this.identityAddress || !!blocked },
           this.checking ? "Checking..." : tx.isPending ? "Confirming..." : tx.isConfirming ? "Waiting for tx..." : "Link Identity"),
-        this.linkError ? h("div.msg.msg-err", { role: "alert" }, this.linkError) : null,
+        this.linkError && this.linkError !== blocked ? h("div.msg.msg-err", { key: "identity-link-error", role: "alert" }, this.linkError) : null,
         txLine("Tx: ", tx),
-        errLine(tx)
+        errBox(tx, "identity-link-tx-error")
       ]);
     }
 
-    renderIdentity(peer) {
-      var self = this, page = this.page;
-      return h("div.identity-item", { key: peer.address, classes: { "is-revoked": !peer.active } }, [
+    renderRemoveConfirm(peer) {
+      var tx = this.removeTx, page = this.page, full = page.name + "." + page.tld;
+      return h("div.identity-confirm.stack-sm", { key: "remove-confirm", role: "group", "aria-labelledby": "identity-confirm-title" }, [
+        h("p.identity-confirm-title", { id: "identity-confirm-title" }, "Remove this revoked identity?"),
+        h("ul.identity-confirm-list", [
+          h("li", "This frees one of the " + XidContract.MAX_LINKED_IDENTITIES + " identity records on " + full + "."),
+          h("li", "Content this key signed before it was revoked will no longer show as signed by " + full + "."),
+          h("li", "The key can still only be linked to " + full + " again, never to another name.")
+        ]),
+        h("div.row-gap", [
+          h("button.btn.btn-danger.btn-sm", { type: "button", onclick: this.handleRemoveConfirm, disabled: tx.isBusy || this.revokeTx.isBusy },
+            tx.isPending ? "Confirm in wallet..." : tx.isConfirming ? "Removing..." : "Remove identity"),
+          h("button.btn.btn-sm", { type: "button", onclick: this.handleRemoveCancel, disabled: tx.isBusy }, "Keep it")
+        ]),
+        txLine("Remove tx: ", tx),
+        errBox(tx, "identity-remove-error")
+      ]);
+    }
+
+    renderIdentity(peer, firstRevoked) {
+      var page = this.page, owner = page.isOwner();
+      var revokedDate = !peer.active ? Format.date(peer.revokedAtTime) : "";
+      var confirming = owner && !peer.active && this.confirmRemove === peer.address;
+      return h("div.identity-item", { key: peer.address, classes: { "is-revoked": !peer.active, "is-confirming": confirming } }, [
         h("div.row-between", [
           h("div.row-gap", [
             peer.active ? h("span.pill.pill-ok", "Active") : h("span.pill.pill-bad", "Revoked"),
             peer.label ? h("span.chip", peer.label) : null
           ]),
-          page.isOwner() && peer.active
-            ? h("button.btn-link.warn", { onclick: this.handleRevokeClick, "data-address": peer.address, disabled: this.revokeTx.isBusy }, "Revoke")
-            : null
+          owner && peer.active
+            ? h("button.btn-link.warn", { type: "button", onclick: this.handleRevokeClick, "data-address": peer.address, disabled: this.revokeTx.isBusy || this.removeTx.isBusy }, "Revoke")
+            : owner && !confirming
+              ? h("button.btn-link.danger", { type: "button", id: firstRevoked ? "identity-remove-first" : undefined, onclick: this.handleRemoveClick, "data-address": peer.address, disabled: this.removeTx.isBusy || this.revokeTx.isBusy, "aria-label": "Remove revoked identity " + peer.address }, "Remove")
+              : null
         ]),
         h("p.mono.identity-addr.break", { style: "margin-top:4px", classes: { "is-revoked": !peer.active } }, peer.address),
         h("div.meta-row", [
-          peer.addedAt > 0n ? h("span", "Added block #" + Format.block(peer.addedAt)) : null,
-          !peer.active && peer.revokedAt > 0n ? h("span", "Revoked block #" + Format.block(peer.revokedAt)) : null
-        ])
+          peer.addedAt > 0n ? h("span", { key: "added" }, "Added block #" + Format.block(peer.addedAt)) : null,
+          !peer.active && revokedDate ? h("span", { key: "revoked-date" }, "Revoked " + revokedDate) : null,
+          !peer.active && !revokedDate && peer.revokedAt > 0n ? h("span", { key: "revoked-block" }, "Revoked block #" + Format.block(peer.revokedAt)) : null
+        ]),
+        confirming ? this.renderRemoveConfirm(peer) : null
+      ]);
+    }
+
+    renderSlots() {
+      var slots = XidContract.identitySlots(this.page.identities);
+      return h("div.identity-slots", { key: "identity-slots", classes: { "is-full": slots.full } }, [
+        h("p.identity-count", [h("strong", slots.used + " of " + slots.max), " identity records"]),
+        h("p.small.mid", !slots.full
+          ? "Active and revoked identities both count. Remove a revoked identity to free its slot."
+          : slots.revoked > 0
+            ? "This name is full. Remove a revoked identity before you link a new one."
+            : "This name is full and every identity is active. Revoke one, then remove it, before you link a new one.")
       ]);
     }
 
@@ -407,16 +530,24 @@
       if (page.identitiesLoading) list = h("p.dim", "Loading identities...");
       else if (page.identitiesError) list = h("p.text-err", { role: "alert" }, page.identitiesError);
       else if (page.identities.length === 0) list = h("p.dim", "No linked identities.");
-      else list = h("div", [
-        h("div", page.identities.map(function (p) { return self.renderIdentity(p); })),
-        txLine("Revoke tx: ", this.revokeTx),
-        errLine(this.revokeTx)
-      ]);
+      else {
+        var firstRevoked = page.identities.find(function (p) { return !p.active; });
+        list = h("div", { key: "identity-list" }, [
+          h("div", page.identities.map(function (p) { return self.renderIdentity(p, p === firstRevoked); })),
+          txLine("Revoke tx: ", this.revokeTx),
+          errBox(this.revokeTx, "identity-revoke-error"),
+          this.removedAddress ? h("div.identity-removed", { key: "identity-removed", role: "status" }, [
+            h("p.text-ok", "Identity removed. Its slot is free."),
+            txLine("Remove tx: ", this.removeTx)
+          ]) : null
+        ]);
+      }
       return h("div.card", { key: "identities" }, [
         h("div.card-head-inline", [
           h("h2", "Linked Identities"),
           owner ? h("button.btn.btn-ghost.btn-sm", { type: "button", onclick: this.handleToggle }, this.adding ? "Cancel" : "+ Link Identity") : null
         ]),
+        owner && !page.identitiesLoading && !page.identitiesError ? this.renderSlots() : null,
         this.renderVisitor(),
         this.adding && owner ? this.renderForm() : null,
         owner && page.identities.some(function (p) { return !p.active; }) ? h("div.msg.msg-warn", { style: "margin-bottom:16px" }, [
@@ -424,7 +555,7 @@
           " If an identity key was compromised, you must manually update the content root on each site where that identity had access to remove any unauthorized content."
         ]) : null,
         list,
-        h("div", { style: "margin-top:16px;padding-top:16px;border-top:1px solid var(--epix-border)" }, [
+        h("div", { key: "content-root", style: "margin-top:16px;padding-top:16px;border-top:1px solid var(--epix-border)" }, [
           h("div.row-between", { style: "margin-bottom:8px" }, [
             h("h3.overline", "Content Root"),
             h("span.dim.small", "Auto-computed from active identities")

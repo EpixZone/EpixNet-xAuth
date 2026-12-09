@@ -362,9 +362,24 @@ button { font: inherit }
 .avatar-empty { width: 56px; height: 56px; border-radius: 50%; background: var(--epix-surface-2); display: inline-flex; align-items: center; justify-content: center; color: var(--epix-text-low); font-size: 20px; flex: none }
 .identity-item { background: var(--epix-surface-2); border-radius: var(--radius-md); padding: 12px 14px }
 .identity-item + .identity-item { margin-top: 8px }
-.identity-item.is-revoked { opacity: .55 }
-.identity-addr.is-revoked { text-decoration: line-through; color: var(--epix-text-low) }
-.meta-row { display: flex; gap: 16px; margin-top: 4px; font-size: 12px; color: var(--epix-text-low) }
+.identity-addr.is-revoked { text-decoration: line-through; color: var(--epix-text-mid) }
+.identity-item > .row-between { flex-wrap: nowrap; align-items: flex-start }
+.identity-item > .row-between > .row-gap { min-width: 0 }
+.identity-item .chip { max-width: 100%; overflow-wrap: anywhere }
+.identity-item .row-between > .btn-link { flex: none; min-height: 32px; margin-top: -6px; padding: 4px 0 }
+.meta-row { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; font-size: 12px; color: var(--epix-text-low) }
+.identity-item.is-revoked .meta-row { color: var(--epix-text-mid) }
+/* Record count and the limit (EpixChain MaxLinkedIdentitiesPerName). */
+.identity-slots { margin: -4px 0 16px }
+.identity-count { color: var(--epix-text) }
+.identity-count strong { font-variant-numeric: tabular-nums }
+.identity-slots.is-full .identity-count strong { color: var(--epix-ink-warning) }
+.identity-limit > .btn { align-self: flex-start }
+.identity-confirm { margin-top: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--epix-danger) 30%, var(--epix-border)); border-radius: var(--radius-md); background: var(--epix-surface) }
+.identity-confirm-title { font-weight: 600; color: var(--epix-text) }
+.identity-confirm-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--epix-text-mid) }
+.identity-confirm-list li + li { margin-top: 4px }
+.identity-removed { margin-top: 8px }
 .icon-circle { width: 64px; height: 64px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--epix-accent-soft); color: var(--epix-link) }
 .icon-circle svg { width: 30px; height: 30px }
 .icon-circle.warn { background: var(--epix-warning-soft); color: var(--epix-ink-warning); width: 56px; height: 56px }
