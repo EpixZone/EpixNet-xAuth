@@ -166,6 +166,21 @@ async function check(t, label, width, theme) {
         assert.deepEqual(t.errors, [], 'No browser exceptions');
       } finally { await t.context.close(); }
 
+      // Removing the last identity: the list is empty, and the note that the
+      // removal went through must still show.
+      t = await open(browser, base, width, theme, { count: 1, revoked: 1 });
+      try {
+        await t.page.evaluate(() => { window.__fixture.confirm = true; });
+        await t.page.getByRole('button', { name: /^Remove revoked identity/ }).first().click();
+        await t.page.getByRole('button', { name: 'Remove identity', exact: true }).click();
+        await t.page.locator('.identity-removed').waitFor();
+        assert.match(await t.page.locator('.identity-removed').innerText(), /Identity removed. Its slot is free./);
+        assert.match(await t.page.locator('.identity-count').innerText(), /^0 of 32 identity records$/);
+        assert.match(await t.page.locator('.card', { hasText: 'Linked Identities' }).innerText(), /No linked identities\./);
+        await check(t, 'identities-removed-last', width, theme);
+        assert.deepEqual(t.errors, [], 'No browser exceptions');
+      } finally { await t.context.close(); }
+
       // A full name: the link form says what to do before any wallet prompt.
       t = await open(browser, base, width, theme, { count: 32, revoked: 2 });
       try {

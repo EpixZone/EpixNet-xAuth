@@ -564,13 +564,15 @@
         list = h("div", { key: "identity-list" }, [
           h("div", page.identities.map(function (p) { return self.renderIdentity(p, p === firstRevoked); })),
           txLine("Revoke tx: ", this.revokeTx),
-          errBox(this.revokeTx, "identity-revoke-error"),
-          this.removedAddress ? h("div.identity-removed", { key: "identity-removed", role: "status" }, [
-            h("p.text-ok", this.removedNote),
-            txLine("Remove tx: ", this.removeTx)
-          ]) : null
+          errBox(this.revokeTx, "identity-revoke-error")
         ]);
       }
+      // Shown after the list, so it stays visible when the removed identity
+      // was the last one and the list is now empty.
+      var removed = this.removedAddress ? h("div.identity-removed", { key: "identity-removed", role: "status" }, [
+        h("p.text-ok", this.removedNote),
+        txLine("Remove tx: ", this.removeTx)
+      ]) : null;
       return h("div.card", { key: "identities" }, [
         h("div.card-head-inline", [
           h("h2", "Linked Identities"),
@@ -584,6 +586,7 @@
           " If an identity key was compromised, you must manually update the content root on each site where that identity had access to remove any unauthorized content."
         ]) : null,
         list,
+        removed,
         h("div", { key: "content-root", style: "margin-top:16px;padding-top:16px;border-top:1px solid var(--epix-border)" }, [
           h("div.row-between", { style: "margin-bottom:8px" }, [
             h("h3.overline", "Content Root"),
