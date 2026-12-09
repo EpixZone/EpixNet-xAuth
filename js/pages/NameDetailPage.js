@@ -789,15 +789,32 @@
       this.page = page;
       this.expanded = false;
       this.recipient = "";
+      this.acknowledged = false;
+      this.revokedByTransfer = 0;
       this.tx = new TxState();
       this.handleToggle = this.handleToggle.bind(this);
       this.handleInput = this.handleInput.bind(this);
+      this.handleAcknowledge = this.handleAcknowledge.bind(this);
       this.handleTransfer = this.handleTransfer.bind(this);
     }
 
-    reset() { this.expanded = false; this.recipient = ""; this.tx.reset(); }
+    reset() { this.expanded = false; this.recipient = ""; this.acknowledged = false; this.revokedByTransfer = 0; this.tx.reset(); }
     handleToggle() { this.expanded = !this.expanded; Page.render(); return false; }
     handleInput(e) { this.recipient = e.target.value; Page.render(); }
+    handleAcknowledge(e) { this.acknowledged = !!e.target.checked; Page.render(); }
+
+    // A transfer revokes every active linked identity of the name (EpixChain
+    // v0.7.6 on). Returns how many that is, or null while the list is not
+    // known (still loading, or it failed to load).
+    activeIdentities() {
+      var page = this.page;
+      if (page.identitiesLoading || page.identitiesError) return null;
+      return (page.identities || []).filter(function (p) { return p.active; }).length;
+    }
+
+    // The owner has to tick the box unless the name is known to have no
+    // active identity.
+    needsAcknowledgement() { return this.activeIdentities() !== 0; }
     normalized() { return this.recipient ? Bech32.normalizeToEvmAddress(this.recipient) : null; }
     isSelf() {
       var n = this.normalized();
@@ -808,8 +825,33 @@
       var page = this.page;
       var to = this.normalized();
       if (!to || this.isSelf() || this.tx.isBusy) return false;
-      this.tx.run("transferName", [page.name, page.tld, to], function () { page.loadOwner(); });
+      if (this.needsAcknowledgement() && !this.acknowledged) return false;
+      this.revokedByTransfer = this.activeIdentities() || 0;
+      this.tx.run("transferName", [page.name, page.tld, to], function () { page.loadOwner(); page.loadIdentities(); });
       return false;
+    }
+
+    renderIdentityWarning() {
+      var page = this.page, full = page.name + "." + page.tld;
+      var active = this.activeIdentities();
+      if (active === 0) return null;
+      var lead = active === null
+        ? "A transfer revokes every linked identity of " + full + "."
+        : active === 1
+          ? full + " has 1 linked identity. The transfer revokes it."
+          : full + " has " + active + " linked identities. The transfer revokes all of them.";
+      return h("div.msg.msg-warn", { key: "transfer-identity-warning", id: "transfer-identity-warning" }, [
+        h("p", [h("strong", "Linked identities are revoked. "), lead]),
+        h("ul.small", { style: "margin:8px 0 0;padding-left:18px" }, [
+          h("li", "Those keys can no longer sign as " + full + " on any site. What they signed before the transfer stays valid."),
+          h("li", "The new owner starts with no active identity and has to link again."),
+          h("li", "This also happens when you move the name to another wallet of your own.")
+        ]),
+        h("label.small", { for: "transfer-acknowledge", style: "display:flex;gap:8px;align-items:flex-start;margin-top:10px;cursor:pointer" }, [
+          h("input", { id: "transfer-acknowledge", type: "checkbox", checked: this.acknowledged, onchange: this.handleAcknowledge, style: "margin-top:2px" }),
+          h("span", "I understand that the linked identities will be revoked.")
+        ])
+      ]);
     }
 
     render() {
@@ -825,12 +867,14 @@
             this.recipient && !normalized ? h("p.text-err.small", { style: "margin-top:4px" }, "Invalid address") : null,
             this.isSelf() ? h("p.text-warn.small", { style: "margin-top:4px" }, "Cannot transfer to yourself") : null
           ]),
-          h("button.btn.btn-danger.btn-block", { type: "button", onclick: this.handleTransfer, disabled: tx.isBusy || !normalized || this.isSelf() },
+          this.renderIdentityWarning(),
+          h("button.btn.btn-danger.btn-block", { type: "button", onclick: this.handleTransfer, disabled: tx.isBusy || !normalized || this.isSelf() || (this.needsAcknowledgement() && !this.acknowledged) },
             tx.isPending ? "Confirm in Wallet..." : tx.isConfirming ? "Transferring..." : "Transfer Name"),
           tx.hash ? h("div.tx-box", [
             h("p.mid.small", { style: "margin-bottom:4px" }, "Transaction"),
             h("a.text-link.mono.small.break", { href: tx.explorerUrl, target: "_blank", rel: "noreferrer" }, tx.hash.slice(0, 20) + "..."),
-            tx.isSuccess ? h("p.text-ok", { style: "margin-top:8px" }, "Transfer successful! Name ownership has been transferred.") : null
+            tx.isSuccess ? h("p.text-ok", { style: "margin-top:8px" }, "Transfer successful! Name ownership has been transferred." +
+              (this.revokedByTransfer === 1 ? " Its linked identity was revoked." : this.revokedByTransfer > 1 ? " Its " + this.revokedByTransfer + " linked identities were revoked." : "")) : null
           ]) : null,
           errLine(tx)
         ])
