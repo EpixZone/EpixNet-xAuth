@@ -58,7 +58,7 @@ function setup(request, origin = 'http://127.0.0.1:42222') {
     elements.get('epixkit-modal').listeners.keydown(event);
     return event;
   };
-  return { context, document, trigger, elements, calls, storage, connect, close, key };
+  return { context, document, trigger, elements, events, calls, storage, connect, close, key };
 }
 
 const success = ({ method }) => Promise.resolve(method === 'eth_accounts' || method === 'eth_requestAccounts' ? [address] : null);
@@ -102,6 +102,17 @@ test('unknown chains are added and the connected account is retained', async () 
   const connection = await t.connect();
   assert.equal((await connection.result).value.address, address);
   assert.deepEqual(t.calls.map(call => call.method), ['eth_requestAccounts', 'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'eth_accounts']);
+});
+
+test('the Epix Wallet is asked for the page chain first, so its connect prompt shows Epix', async () => {
+  const calls = [];
+  const t = setup(null);
+  const provider = { request(args) { calls.push(args); return success(args); } };
+  t.events.get('eip6963:announceProvider')({ detail: { info: { uuid: 'epix', name: 'Epix Wallet', rdns: 'zone.epix.wallet', icon: null }, provider } });
+  const connection = await t.connect();
+  assert.equal((await connection.result).value.address, address);
+  assert.deepEqual(calls.map(call => call.method), ['wallet_switchEthereumChain', 'eth_requestAccounts', 'wallet_switchEthereumChain', 'eth_accounts']);
+  assert.equal(calls[0].params[0].chainId, '0x77c');
 });
 
 test('an empty account list is an error, not a successful connection', async () => {

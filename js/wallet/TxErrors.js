@@ -13,6 +13,8 @@
   }
 
   function epix(value) {
+    // Rounded like the cost panel, so a message does not show 18 decimals.
+    if (window.Format && Format.amount) return Format.amount(value);
     var amount = BigInt(value), scale = 1000000000000000000n;
     var fraction = (amount % scale).toString().padStart(18, "0").replace(/0+$/, "");
     var decimal = new Intl.NumberFormat().formatToParts(1.1).find(function (part) { return part.type === "decimal"; }).value;
@@ -33,6 +35,45 @@
       if (cur.info && cur.info.payload && cur.info.payload.error) queue.push(cur.info.payload.error);
     }
     return out;
+  }
+
+  // xID identity errors from the chain, matched on the text the chain puts in
+  // its error message. The limits come from XidContract when it is loaded.
+  function limit(key, wording) {
+    var value = window.XidContract && XidContract[key];
+    return value ? wording.replace("{n}", value) : "";
+  }
+
+  var IDENTITY_ERRORS = [
+    [/too many linked identities/i, function () {
+      return "This name already has the most identity records it can hold" + limit("MAX_LINKED_IDENTITIES", " ({n})") + ". Remove a revoked identity, or revoke one and then remove it, to free a slot.";
+    }],
+    [/identity is not revoked/i, function () {
+      return "Only a revoked identity can be removed. Revoke it first, then remove it.";
+    }],
+    [/identity label is too long/i, function () {
+      return "The label is too long." + limit("MAX_IDENTITY_LABEL_BYTES", " Use up to {n} bytes.");
+    }],
+    [/identity address is too long/i, function () {
+      return "The identity address is too long." + limit("MAX_IDENTITY_ADDRESS_BYTES", " It can be up to {n} bytes.");
+    }],
+    // The record changed somewhere else (another tab or device) after this
+    // page read the list.
+    [/is already unlinked[^\n]*linked identity not found/i, function () {
+      return "This identity is already revoked. Refresh the list to see it.";
+    }],
+    [/no active identity[^\n]*linked identity not found/i, function () {
+      return "This identity is not active on this name.";
+    }],
+    [/linked identity not found/i, function () {
+      return "This identity is no longer on this name. It may have been removed already.";
+    }]
+  ];
+
+  // Every message the error carries, so a match works even when a wallet
+  // buries the revert reason.
+  function allText(err, detail) {
+    return [detail].concat(chain(err).map(function (e) { return typeof e.message === "string" ? e.message : ""; })).join("\n");
   }
 
   window.TxErrors = {
@@ -59,8 +100,18 @@
       if (objects.some(function (e) { return e.code === "INSUFFICIENT_FUNDS"; }) || /insufficient funds|funds for gas/i.test(detail)) {
         return "There is not enough EPIX on Epix to cover the transaction. Check the required amount and add EPIX to this wallet.";
       }
+      var text = allText(err, detail);
+      for (var i = 0; i < IDENTITY_ERRORS.length; i++) {
+        if (IDENTITY_ERRORS[i][0].test(text)) return IDENTITY_ERRORS[i][1]();
+      }
       if (/aepix\b/i.test(detail)) return "The transaction could not be completed. Check the cost and your EPIX balance, or open the technical details.";
       return detail;
+    },
+
+    // True when the chain's error text matches `pattern`, wherever in the
+    // error it is.
+    mentions: function (err, pattern) {
+      return !!err && typeof err === "object" && pattern.test(allText(err, this.extract(err)));
     },
 
     decodeErrorString: function (hex) {

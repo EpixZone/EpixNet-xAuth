@@ -18,7 +18,7 @@ function setup() {
     Page: { render() {}, isEmbedded: true, nameUrl: (tld, name) => '?Name/' + tld + '/' + name },
     Wallet: { loadBalance: async () => null, renderHelp: () => ({ tag: 'help' }), address: '0x1111111111111111111111111111111111111111', isConnected() { return !!this.address; }, renderButton() { return { tag: 'wallet' }; } },
     Chain: { DEFAULT_TLD: 'epix' },
-    XidContract: { ZERO: '0x0000000000000000000000000000000000000000', read: async () => ['', ''], peersFrom: rows => rows },
+    XidContract: { ZERO: '0x0000000000000000000000000000000000000000', read: async () => ['', ''], peersFrom: rows => rows, linkLimitError: () => '' },
     Rest: { namesAll: async () => ({ names: [{ name: 'alice', tld: 'epix' }], total: 1 }) },
     Format: { ether: String, epix: String },
     Icons: new Proxy({}, { get: () => () => ({ tag: 'icon' }) }),

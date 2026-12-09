@@ -139,8 +139,10 @@
       if (this.tx.isSuccess && this.registeredName) return h("div.msg.msg-ok.stack-sm", { key: "success" }, [
         h("h2.result-title", this.registeredName + ".epix is yours"),
         h("p", "Add your profile or link an EpixNet identity to start using it."),
-        h("a.btn.btn-primary", { href: Page.nameUrl(Chain.DEFAULT_TLD, this.registeredName), onclick: Page.handleLinkClick }, "Manage your name"),
-        this.tx.hash ? h("a.text-link", { href: this.tx.explorerUrl, target: "_blank", rel: "noreferrer" }, "View transaction") : null
+        h("div.result-actions", [
+          h("a.btn.btn-primary", { href: Page.nameUrl(Chain.DEFAULT_TLD, this.registeredName), onclick: Page.handleLinkClick }, "Manage your name"),
+          this.tx.hash ? h("a.text-link", { href: this.tx.explorerUrl, target: "_blank", rel: "noreferrer" }, "View transaction") : null
+        ])
       ]);
       if (this.validation) return h("p.text-err", { key: "validation", role: "alert" }, this.validation);
       if (this.resolving) return h("p.mid", { key: "loading", role: "status" }, "Checking " + this.name + ".epix...");

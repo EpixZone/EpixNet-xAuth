@@ -35,6 +35,18 @@
       try { return epix(s, locale, fractionDigits); } catch (e) { return String(s); }
     },
 
+    // A rounded display amount with at most `digits` decimals (default 4), for
+    // balances and fee estimates. A small non-zero amount never shows as 0.
+    amount: function (s, digits) {
+      var d = digits === undefined ? 4 : digits;
+      try {
+        var value = integer(s);
+        var text = epix(value, undefined, d);
+        if (value > 0n && !/[1-9]/.test(text)) return "< " + epix(10n ** BigInt(18 - d), undefined, d);
+        return text;
+      } catch (e) { return String(s); }
+    },
+
     // Invalid data is unavailable, never a fabricated zero balance.
     burned: function (s, locale, fractionDigits) {
       try { return epix(s, locale, fractionDigits); } catch (e) { return "Unavailable"; }
@@ -55,6 +67,16 @@
 
     isCurrentTier: function (len, i, tiers) {
       return len > 0 && len <= tiers[i].max_length && (i === 0 || len > tiers[i - 1].max_length);
+    },
+
+    // A chain timestamp in unix seconds as a short local date ("Dec 8, 2026"),
+    // or "" when it is missing or zero.
+    date: function (seconds, locale) {
+      try {
+        var value = Number(BigInt(seconds));
+        if (!(value > 0)) return "";
+        return new Date(value * 1000).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
+      } catch (e) { return ""; }
     },
 
     // A block number (bigint or string) with thousands separators.

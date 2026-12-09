@@ -72,8 +72,8 @@
       if (cost.balanceLoading) return ["Checking your balance", "Registration and network fees are paid in EPIX on Epix."];
       if (cost.balanceError) return ["Balance unavailable", "Check your balance again before registering. A failed balance check does not mean your balance is zero."];
       if (cost.insufficient) {
-        var required = cost.total === null ? "Add enough for registration and the network fee." : "You need about " + Format.epix(cost.total - cost.balance) + " EPIX more, including the estimated network fee.";
-        return ["Add EPIX to continue", "This name costs " + Format.epix(options.fee) + " EPIX. Your balance is " + Format.epix(cost.balance) + " EPIX. " + required];
+        var required = cost.total === null ? "Add enough for registration and the network fee." : "You need about " + Format.amount(cost.total - cost.balance) + "\u00a0EPIX more, including the estimated network fee.";
+        return ["Add EPIX to continue", "This name costs " + Format.epix(options.fee) + " EPIX. Your balance is " + Format.amount(cost.balance) + "\u00a0EPIX. " + required];
       }
       if (cost.loading) return ["Estimating the network fee", "The registration fee is separate from the cost of processing the transaction."];
       if (cost.networkFee === null) return ["Network fee estimate unavailable", "Review the network fee in your wallet before approving. The registration fee is charged separately."];
@@ -84,8 +84,8 @@
       var cost = this.cost, tx = options.tx, id = options.id;
       var connected = Wallet.isConnected(), rightChain = Wallet.chainOk !== false;
       var fee = options.fee === null ? (options.resolving ? "Checking..." : options.input && !options.invalid ? "Unavailable" : "Enter a valid name") : Format.epix(options.fee) + " EPIX";
-      var network = !connected ? "Check after connecting" : !rightChain ? "Switch to Epix" : cost.loading ? "Estimating..." : cost.networkFee === null ? "Estimate unavailable" : "≈ " + Format.epix(cost.networkFee) + " EPIX";
-      var balance = !connected ? "Connect to check" : !rightChain ? "Switch to check" : cost.balanceLoading ? "Checking..." : cost.balance === null ? "Unavailable" : Format.epix(cost.balance) + " EPIX";
+      var network = !connected ? "Check after connecting" : !rightChain ? "Switch to Epix" : cost.loading ? "Estimating..." : cost.networkFee === null ? "Estimate unavailable" : "≈ " + Format.amount(cost.networkFee, 6) + "\u00a0EPIX";
+      var balance = !connected ? "Connect to check" : !rightChain ? "Switch to check" : cost.balanceLoading ? "Checking..." : cost.balance === null ? "Unavailable" : Format.amount(cost.balance) + "\u00a0EPIX";
       var notice = this.notice(options);
       var nameState = options.success ? "registered" : options.invalid ? "invalid" : options.resolving ? "checking" : options.available ? "available" : options.taken ? "taken" : "neutral";
       var label = tx.status === "simulating" ? "Checking transaction..." : tx.isPending ? "Confirm in your wallet..." : tx.isConfirming ? "Waiting for confirmation..." : "Register " + (options.name ? options.name + "." + options.tld : "name");
@@ -115,8 +115,10 @@
             h("h2", "Cost and wallet"),
             h("dl.registration-fees", [
               h("div", [h("dt", "One-time registration"), h("dd.registration-fee", { "data-name": options.name || "" }, fee)]),
-              h("div", [h("dt", "Network fee"), h("dd", network)]),
-              cost.total !== null ? h("div", { key: "total" }, [h("dt", "Estimated total"), h("dd", "≈ " + Format.epix(cost.total) + " EPIX")]) : null,
+              // After a confirmed registration the name is taken, so a new fee
+              // estimate for it would only read "unavailable".
+              !options.success ? h("div", { key: "network" }, [h("dt", "Network fee"), h("dd", network)]) : null,
+              !options.success && cost.total !== null ? h("div", { key: "total" }, [h("dt", "Estimated total"), h("dd", "≈ " + Format.amount(cost.total) + "\u00a0EPIX")]) : null,
               h("div", { key: "balance" }, [h("dt", "Balance on Epix"), h("dd", balance)])
             ]),
             notice ? h("div.registration-notice.msg.msg-warn.stack-sm", { key: "notice" }, [h("strong", notice[0]), h("p.small", notice[1])]) : null,
@@ -124,7 +126,7 @@
             Wallet.connectError ? h("p.text-err.small", { key: "connect-error", role: "alert" }, Wallet.connectError) : null,
             h("div.registration-actions.row-gap", [
               h("button.btn", { type: "button", classes: { "btn-primary": cost.insufficient, "btn-secondary": !cost.insufficient }, onclick: this.toggleFunding, "aria-expanded": this.fundingOpen ? "true" : "false", "aria-controls": id + "-funding" }, this.fundingOpen ? "Close funding help" : "How to get EPIX"),
-              connected ? h("button.btn.btn-ghost", { key: "refresh", type: "button", onclick: options.onRefresh, disabled: tx.isBusy || options.resolving || cost.loading || cost.balanceLoading }, "Check balance and price") : null
+              connected && !options.success ? h("button.btn.btn-ghost", { key: "refresh", type: "button", onclick: options.onRefresh, disabled: tx.isBusy || options.resolving || cost.loading || cost.balanceLoading }, "Check balance and price") : null
             ]),
             this.renderFunding(id),
             RegistrationCard.error(tx),

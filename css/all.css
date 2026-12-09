@@ -85,8 +85,18 @@
 }
 
 @media (prefers-color-scheme: dark) {
-	:root:not(.theme-light) {
+	/* The node puts the theme class on <body>, so test for it there. A light
+	   body inside a dark OS must stay light (canvas and scrollbars included). */
+	:root:not(:has(> body.theme-light)) {
 		color-scheme: dark;
+		--epix-success-soft: color-mix(in srgb, #2DCE89 16%, #1D1D1F);
+		--epix-warning-soft: color-mix(in srgb, #F0B622 16%, #1D1D1F);
+		--epix-danger-soft: color-mix(in srgb, #F0224B 18%, #1D1D1F);
+		--epix-info-soft: color-mix(in srgb, #31BDC6 16%, #1D1D1F);
+		--epix-ink-soft: #F6F6F9;
+		--epix-ink-success: #6EE7B0;
+		--epix-ink-danger: #FF8FA3;
+		--epix-ink-warning: #F5C451;
 		--epix-bg: var(--epix-neutral-10);
 		--epix-surface: var(--epix-neutral-9);
 		--epix-surface-2: var(--epix-neutral-8);
@@ -106,6 +116,14 @@
 
 .theme-dark {
 	color-scheme: dark;
+	--epix-success-soft: color-mix(in srgb, #2DCE89 16%, #1D1D1F);
+	--epix-warning-soft: color-mix(in srgb, #F0B622 16%, #1D1D1F);
+	--epix-danger-soft: color-mix(in srgb, #F0224B 18%, #1D1D1F);
+	--epix-info-soft: color-mix(in srgb, #31BDC6 16%, #1D1D1F);
+	--epix-ink-soft: #F6F6F9;
+	--epix-ink-success: #6EE7B0;
+	--epix-ink-danger: #FF8FA3;
+	--epix-ink-warning: #F5C451;
 	--epix-bg: var(--epix-neutral-10);
 	--epix-surface: var(--epix-neutral-9);
 	--epix-surface-2: var(--epix-neutral-8);
@@ -149,7 +167,7 @@ button { font: inherit }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
 
 /* Text links: the only underlined thing on the page */
-.text-link, .msg a, .tx-line a, .kv a {
+.text-link, .msg a:not(.btn), .tx-line a, .kv a {
 	color: var(--epix-link);
 	text-decoration: underline;
 	text-decoration-thickness: 1px;
@@ -158,7 +176,7 @@ button { font: inherit }
 	text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
 	transition: text-decoration-color .12s
 }
-.text-link:hover, .msg a:hover, .tx-line a:hover, .kv a:hover { text-decoration-color: currentColor }
+.text-link:hover, .msg a:not(.btn):hover, .tx-line a:hover, .kv a:hover { text-decoration-color: currentColor }
 .text-link.mid { color: var(--epix-text-mid) }
 .text-link.mid:hover { color: var(--epix-text) }
 .back-link { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 10px; color: var(--epix-text-mid); font-size: 13px }
@@ -318,11 +336,12 @@ button { font: inherit }
 .table tr.is-current td { background: var(--epix-accent-soft) }
 .table-compact td, .table-compact th { padding: 6px 12px; font-size: 12px }
 
-.msg { padding: 12px 14px; border-radius: var(--radius-md); font-size: 13px; color: var(--epix-ink-soft) }
+.msg { padding: 12px 14px; border-radius: var(--radius-md); font-size: 13px; color: var(--epix-ink-soft); overflow-wrap: anywhere }
 .msg-ok { background: var(--epix-success-soft) }
 .msg-err { background: var(--epix-danger-soft) }
 .msg-warn { background: var(--epix-warning-soft) }
-.msg a, .msg a:hover { color: var(--epix-ink-soft) }
+.msg a:not(.btn), .msg a:not(.btn):hover { color: var(--epix-ink-soft) }
+.result-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px }
 .text-ok { color: var(--epix-ink-success) }
 .text-err { color: var(--epix-ink-danger) }
 .text-warn { color: var(--epix-ink-warning) }
@@ -330,9 +349,9 @@ button { font: inherit }
 .theme-dark .text-err { color: #FF7A94 }
 .theme-dark .text-warn { color: var(--epix-warning) }
 @media (prefers-color-scheme: dark) {
-	:root:not(.theme-light) .text-ok { color: var(--epix-success) }
-	:root:not(.theme-light) .text-err { color: #FF7A94 }
-	:root:not(.theme-light) .text-warn { color: var(--epix-warning) }
+	body:not(.theme-light) .text-ok { color: var(--epix-success) }
+	body:not(.theme-light) .text-err { color: #FF7A94 }
+	body:not(.theme-light) .text-warn { color: var(--epix-warning) }
 }
 .tx-line { font-size: 13px; color: var(--epix-text-mid) }
 .tx-line a { font-family: var(--epix-font-mono) }
@@ -343,9 +362,24 @@ button { font: inherit }
 .avatar-empty { width: 56px; height: 56px; border-radius: 50%; background: var(--epix-surface-2); display: inline-flex; align-items: center; justify-content: center; color: var(--epix-text-low); font-size: 20px; flex: none }
 .identity-item { background: var(--epix-surface-2); border-radius: var(--radius-md); padding: 12px 14px }
 .identity-item + .identity-item { margin-top: 8px }
-.identity-item.is-revoked { opacity: .55 }
-.identity-addr.is-revoked { text-decoration: line-through; color: var(--epix-text-low) }
-.meta-row { display: flex; gap: 16px; margin-top: 4px; font-size: 12px; color: var(--epix-text-low) }
+.identity-addr.is-revoked { text-decoration: line-through; color: var(--epix-text-mid) }
+.identity-item > .row-between { flex-wrap: nowrap; align-items: flex-start }
+.identity-item > .row-between > .row-gap { min-width: 0 }
+.identity-item .chip { max-width: 100%; overflow-wrap: anywhere }
+.identity-item .row-between > .btn-link { flex: none; min-height: 32px; margin-top: -6px; padding: 4px 0 }
+.meta-row { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; font-size: 12px; color: var(--epix-text-low) }
+.identity-item.is-revoked .meta-row { color: var(--epix-text-mid) }
+/* Record count and the limit (EpixChain MaxLinkedIdentitiesPerName). */
+.identity-slots { margin: -4px 0 16px }
+.identity-count { color: var(--epix-text) }
+.identity-count strong { font-variant-numeric: tabular-nums }
+.identity-slots.is-full .identity-count strong { color: var(--epix-ink-warning) }
+.identity-limit > .btn { align-self: flex-start }
+.identity-confirm { margin-top: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--epix-danger) 30%, var(--epix-border)); border-radius: var(--radius-md); background: var(--epix-surface) }
+.identity-confirm-title { font-weight: 600; color: var(--epix-text) }
+.identity-confirm-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--epix-text-mid) }
+.identity-confirm-list li + li { margin-top: 4px }
+.identity-removed { margin-top: 8px }
 .icon-circle { width: 64px; height: 64px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--epix-accent-soft); color: var(--epix-link) }
 .icon-circle svg { width: 30px; height: 30px }
 .icon-circle.warn { background: var(--epix-warning-soft); color: var(--epix-ink-warning); width: 56px; height: 56px }
@@ -353,6 +387,10 @@ button { font: inherit }
 .icon-circle.warn svg, .icon-circle.ok svg { width: 26px; height: 26px }
 .select-list { border: 1px solid var(--epix-border); border-radius: var(--radius-lg); overflow: hidden }
 .select-row { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--epix-border); background: var(--epix-surface); color: var(--epix-text); font-weight: 500; text-align: left; cursor: pointer; transition: background .12s }
+.select-row { gap: 12px }
+.select-row > .row-gap { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere }
+.select-row > :last-child { flex: none }
+.row-between > strong { min-width: 0; overflow-wrap: anywhere }
 .select-row:hover { background: var(--epix-surface-2) }
 .select-row:last-child { border-bottom: 0 }
 .select-row.is-selected { background: var(--epix-accent-soft) }
@@ -481,7 +519,7 @@ h1, h2, .result-title, .lookup-result, .stat-value { overflow-wrap: anywhere; mi
 button:disabled { opacity: .5; cursor: not-allowed }
 button.btn:disabled:hover { background: var(--epix-surface-2) }
 button.btn-primary:disabled:hover { background: var(--epix-accent) }
-.input, .select { min-height: 44px; font-size: 15px }
+.input, .select { min-height: 44px; font-size: 16px }
 .input-mono { font-size: 13px }
 .SearchPage .input {
  min-height: 56px; padding: 0 16px; border: 2px solid var(--epix-text-low);
@@ -685,7 +723,7 @@ button.btn-primary:disabled:hover { background: var(--epix-accent) }
 .registration-name .input::placeholder { color: var(--epix-text-low); opacity: 1 }
 .registration-name .input:hover:not(:disabled) { border-color: var(--registration-state-color, var(--epix-text-mid)) }
 .registration-name .input:focus { border-color: var(--registration-state-color, var(--epix-focus)); box-shadow: 0 0 0 3px var(--registration-state-ring, var(--epix-accent-ring)) }
-.registration-name .input:focus-visible { outline: 2px solid var(--registration-state-color, var(--epix-focus)); outline-offset: 2px }
+.registration-name .input:focus-visible { outline: none }
 .registration-name .input:disabled { opacity: .6; cursor: not-allowed }
 .registration-name .input[data-name-state="available"] {
  --registration-state-color: color-mix(in srgb, var(--epix-success) 65%, var(--epix-text) 35%);
@@ -699,7 +737,7 @@ button.btn-primary:disabled:hover { background: var(--epix-accent) }
 }
 .registration-name .input-row { min-width: 0 }
 .registration-name .suffix-chip { flex: none; padding-inline: 12px; font-size: 14px }
-.registration-name .lookup-hint { margin-top: 8px; font-size: 12px; line-height: 1.6 }
+.registration-name .lookup-hint { margin-top: 8px; font-size: 13px; line-height: 1.6 }
 .registration-status { min-width: 0; color: var(--epix-text-mid); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere }
 .registration-status:empty { display: none }
 .registration-status .lookup-result { margin-top: 0; padding: 14px }
@@ -708,7 +746,7 @@ button.btn-primary:disabled:hover { background: var(--epix-accent) }
 .registration-fees { display: grid; gap: 12px; margin: 0 }
 .registration-cost > .registration-fees { margin-top: 16px }
 .registration-fees > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: baseline; gap: 8px 16px }
-.registration-fees dt { min-width: 0; color: var(--epix-text-mid); font-size: 12px; line-height: 1.6 }
+.registration-fees dt { min-width: 0; color: var(--epix-text-mid); font-size: 13px; line-height: 1.6 }
 .registration-fees dd { min-width: 0; margin: 0; color: var(--epix-text); font-size: 13px; line-height: 1.6; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
 .registration-fees dd strong { font-weight: 600 }
 .registration-fees .registration-fee { font-size: 14px; font-weight: 600 }
@@ -717,11 +755,11 @@ button.btn-primary:disabled:hover { background: var(--epix-accent) }
 .registration-notice.msg-warn { background: color-mix(in srgb, var(--epix-warning) 10%, var(--epix-surface)); border-color: color-mix(in srgb, var(--epix-warning) 25%, var(--epix-border)) }
 .registration-notice.msg-ok { background: color-mix(in srgb, var(--epix-success) 10%, var(--epix-surface)); border-color: color-mix(in srgb, var(--epix-success) 25%, var(--epix-border)) }
 .registration-notice strong { font-weight: 600 }
-.registration-notice p { font-size: 12px }
+.registration-notice p { font-size: 13px }
 .registration-notice > * + * { margin-top: 0 }
 .registration-actions.row-gap { align-items: stretch; gap: 8px }
 .registration-actions .btn { flex: 1 1 140px; min-width: 0; max-width: 100%; min-height: 44px; white-space: normal; overflow-wrap: anywhere; line-height: 1.4 }
-.registration-help, .registration-purpose, .registration-error { min-width: 0; color: var(--epix-text-mid); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere }
+.registration-help, .registration-purpose, .registration-error { min-width: 0; color: var(--epix-text-mid); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere }
 .registration-error.msg { border: 1px solid color-mix(in srgb, var(--epix-danger) 25%, var(--epix-border)); background: color-mix(in srgb, var(--epix-danger) 10%, var(--epix-surface)); color: var(--epix-text) }
 .registration-help > summary, .registration-purpose > summary, .registration-error > summary, .registration-error details > summary { width: fit-content; max-width: 100%; min-height: 36px; padding: 8px 0; color: var(--epix-link); cursor: pointer }
 .registration-help[open] > summary, .registration-purpose[open] > summary, .registration-error[open] > summary { margin-bottom: 4px }
@@ -747,3 +785,35 @@ button.btn-primary:disabled:hover { background: var(--epix-accent) }
  .registration-help > summary, .registration-purpose > summary, .registration-error > summary, .registration-error details > summary { min-height: 44px; padding-top: 12px; padding-bottom: 12px }
  .registration-funding .btn { min-height: 44px }
 }
+
+/* Phone fixes: nothing may sit under the wrapper's nav circle, over the
+   page from the top bar, or over the field being typed in. */
+.registration-card .small { font-size: 13px }
+@media (max-width: 720px) {
+ /* The card already shows wallet errors; in the 56px top bar the box grew
+    above and below the bar and covered the heading. */
+ .sidebar .wallet-error { display: none }
+ /* The no-chrome wizard has no top bar, so its centred title ran under the
+    wrapper's nav circle. */
+ .layout.no-chrome.is-embedded .main.wizard { padding-top: 72px }
+ /* Open the wizard's wallet menu next to its chip, not at the top of the page. */
+ .wizard-wallet .wallet-wrap { position: relative }
+ .wizard-wallet .wallet-menu { position: absolute; top: auto; bottom: calc(100% + 6px); left: 50%; right: auto; transform: translateX(-50%); width: min(320px, calc(100vw - 24px)) }
+}
+/* With the keyboard open the page gets short, and the fixed tab bar rode up on
+   the keyboard and covered the input. Hide it while the view is that short. */
+@media (max-width: 720px) and (max-height: 520px) {
+ .sidebar-nav, .layout.collapsed .sidebar-nav { display: none }
+}
+@media (min-width: 721px) and (max-width: 1100px) {
+ /* Keep the wizard card centred: the right padding clears the nav circle, so
+    match it on the left. */
+ .layout.no-chrome .main.wizard { padding-left: max(32px, var(--nav-clear)) }
+}
+
+/* epixkit draws some text with inline dark-theme colours; on the light picker
+   box they were hard to read. */
+#epixkit-modal [style*="8b949e"] { color: var(--epix-text-mid) !important }
+#epixkit-modal [style*="f85149"] { color: var(--epix-ink-danger) !important }
+#epixkit-modal [style*="30363d"] { background: var(--epix-surface-3) !important }
+

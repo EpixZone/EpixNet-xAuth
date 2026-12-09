@@ -264,11 +264,13 @@ test('ordinary linking retains its simulation, wallet and receipt lifecycle with
   assert.equal(receipt.status, 1);
   assert.deepEqual(statuses, ['simulating', 'pending', 'confirming', 'success']);
   assert.equal(calls.quotes, 0);
-  assert.equal(calls.estimates, 0);
+  // One gas estimate, for the gas limit; no registration fee or balance checks.
+  assert.equal(calls.estimates, 1);
   assert.equal(calls.sends, 1);
   const override = calls.sentArguments.at(-1);
   assert.equal(override.from, A);
   assert.equal(override.chainId, 1916);
+  assert.equal(override.gasLimit, 130000n);
 });
 
 test('TxState forwards registration consent and exposes friendly and original error text', async () => {
@@ -293,4 +295,22 @@ test('fractional EPIX errors use the locale decimal separator', () => {
   const error = { reason: 'failed to charge registration fee: spendable balance 1500000000000000000aepix is smaller than 2500000000000000000aepix: insufficient registration fee' };
   assert.match(c.TxErrors.friendly(error), /1,5 EPIX/);
   assert.match(c.TxErrors.friendly(error), /2,5 EPIX/);
+});
+
+test('writes ask for the estimated gas plus a 30 percent margin', async () => {
+  const { c, calls } = setup();
+  await c.XidContract.write('unlinkIdentity', ['alice', 'epix', 'epix1abc']);
+  const overrides = calls.sentArguments[calls.sentArguments.length - 1];
+  assert.equal(overrides.gasLimit, 130000n);
+  assert.equal(overrides.from, A);
+  assert.equal(overrides.chainId, 1916);
+});
+
+test('a write without a gas estimate still goes out and leaves the limit to the wallet', async () => {
+  const { c, calls, provider } = setup();
+  provider.estimateGas = async () => { throw new Error('cannot estimate'); };
+  await c.XidContract.write('unlinkIdentity', ['alice', 'epix', 'epix1abc']);
+  const overrides = calls.sentArguments[calls.sentArguments.length - 1];
+  assert.equal(overrides.gasLimit, undefined);
+  assert.equal(calls.sends, 1);
 });

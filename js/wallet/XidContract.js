@@ -13,6 +13,7 @@
     "function deleteDNSRecord(string name, string tld, uint16 recordType) returns (bool success)",
     "function linkIdentity(string name, string tld, string identityAddress, string label, string rlnCommitment) returns (bool success)",
     "function unlinkIdentity(string name, string tld, string identityAddress) returns (bool success)",
+    "function removeIdentity(string name, string tld, string identityAddress) returns (bool success)",
     "function setPrimaryName(string name, string tld) returns (bool success)",
     "function resolve(string name, string tld) view returns (address owner)",
     "function reverseResolve(address addr) view returns (string name, string tld)",
@@ -31,6 +32,7 @@
     "event DNSRecordDeleted(string name, string tld, uint16 recordType)",
     "event IdentityLinked(string name, string tld, string identityAddress, string label)",
     "event IdentityUnlinked(string name, string tld, string identityAddress)",
+    "event IdentityRemoved(string name, string tld, string identityAddress)",
     "event PrimaryNameSet(address indexed owner, string name, string tld)",
     "event ContentRootUpdated(string name, string tld, string root)"
   ];
@@ -46,10 +48,24 @@
     { type: 33, label: "SRV", title: "SRV · Service endpoint", field: "Priority, weight, port, and hostname", placeholder: "10 5 5060 sip.example.com", help: "Store a service location with priority, weight, port, and hostname.", example: "Example: 10 5 5060 sip.example.com. Use values supplied by your service." }
   ];
 
+  // Identity limits, kept equal to the chain constants in EpixChain
+  // x/xid/types/validation.go: MaxLinkedIdentitiesPerName,
+  // MaxIdentityLabelLength and MaxIdentityAddressLength.
+  var MAX_LINKED_IDENTITIES = 32;
+  var MAX_IDENTITY_LABEL_BYTES = 64;
+  var MAX_IDENTITY_ADDRESS_BYTES = 128;
+
+  function utf8Length(value) {
+    return new TextEncoder().encode(String(value || "")).length;
+  }
+
   window.XidContract = {
     ADDRESS: ADDRESS,
     ZERO: ZERO,
     ABI: ABI,
+    MAX_LINKED_IDENTITIES: MAX_LINKED_IDENTITIES,
+    MAX_IDENTITY_LABEL_BYTES: MAX_IDENTITY_LABEL_BYTES,
+    MAX_IDENTITY_ADDRESS_BYTES: MAX_IDENTITY_ADDRESS_BYTES,
     DNS_RECORD_TYPES: DNS_RECORD_TYPES,
     iface: null,
 
@@ -164,6 +180,40 @@
       return out;
     },
 
+    // How many identity records a name holds. Active and revoked records both
+    // count toward the limit; only removing a revoked one frees a slot.
+    identitySlots: function (peers) {
+      var list = peers || [];
+      var revoked = list.filter(function (p) { return !p.active; }).length;
+      return { used: list.length, max: MAX_LINKED_IDENTITIES, revoked: revoked, active: list.length - revoked, full: list.length >= MAX_LINKED_IDENTITIES };
+    },
+
+    // Why `address` cannot be linked to a name holding `peers`, or "". An
+    // address the name already has a record for (active or revoked) does not
+    // add a record, so it can always be linked again.
+    linkLimitError: function (peers, address) {
+      var slots = this.identitySlots(peers);
+      if (!slots.full) return "";
+      if ((peers || []).some(function (p) { return p.address === address; })) return "";
+      if (slots.revoked > 0) {
+        return "This name has " + slots.used + " of " + slots.max + " identity records, the most it can hold. Remove a revoked identity to free a slot, then link again.";
+      }
+      return "This name has " + slots.used + " of " + slots.max + " identity records and all of them are active. Revoke one you no longer use, then remove it to free a slot.";
+    },
+
+    // Checks the chain also makes, so a bad label or address is caught here.
+    identityInputError: function (address, label) {
+      if (utf8Length(address) > MAX_IDENTITY_ADDRESS_BYTES) return "This identity address is too long. It can be up to " + MAX_IDENTITY_ADDRESS_BYTES + " bytes.";
+      if (utf8Length(label) > MAX_IDENTITY_LABEL_BYTES) return "This label is too long. Use up to " + MAX_IDENTITY_LABEL_BYTES + " bytes.";
+      return "";
+    },
+
+    // Remove a revoked identity record from a name (owner only). The chain
+    // refuses an active one; revoke it with unlinkIdentity first.
+    removeIdentity: function (name, tld, address, onStatus) {
+      return this.write("removeIdentity", [name, tld, address], onStatus);
+    },
+
     // Simulate against the node, then send through the wallet and wait for
     // the receipt. `onStatus(status, hash?)` is called at every transition.
     write: async function (fn, args, onStatus, options) {
@@ -203,6 +253,18 @@
       await Chain.withRpc(function (provider) {
         return provider.call({ from: from, to: ADDRESS, data: data });
       });
+      // Set the gas limit here, with a margin, instead of leaving it to ethers,
+      // which sends the bare estimate. A write can need a little more gas than
+      // an estimate made a moment earlier when the chain moved in between, and
+      // wallets such as MetaMask use the gas limit a page asks for as is. With
+      // no estimate, ethers and the wallet decide as before.
+      var gasLimit = null;
+      try {
+        var estimate = await Chain.withRpc(function (provider) {
+          return provider.estimateGas({ from: from, to: ADDRESS, data: data });
+        });
+        if (typeof estimate === "bigint" && estimate > 0n) gasLimit = estimate * 13n / 10n;
+      } catch (error) { /* the simulation above already passed */ }
       assertWallet();
       notify("pending");
       var signer = await Wallet.signer();
@@ -216,7 +278,9 @@
       var contract = new ethers.Contract(ADDRESS, ABI, signer);
       // Bind the reviewed account and network into the request as well as
       // checking them above. A last-moment wallet switch must not reroute it.
-      var tx = await contract[fn].apply(contract, (args || []).concat([{ from: from, chainId: Chain.ID }]));
+      var overrides = { from: from, chainId: Chain.ID };
+      if (gasLimit !== null) overrides.gasLimit = gasLimit;
+      var tx = await contract[fn].apply(contract, (args || []).concat([overrides]));
       notify("confirming", tx.hash);
       var receipt = await tx.wait();
       if (!receipt || receipt.status !== 1) throw new Error("Transaction failed");
