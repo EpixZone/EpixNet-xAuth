@@ -81,7 +81,17 @@ of maquette elements, without inserting generated HTML.
 ### Linked identities
 
 - Link an EpixNet identity address to a name, with an optional label
-- Revoke an identity; revoked entries stay visible with their block numbers
+- Revoke an identity; revoked entries stay visible with their revoke date
+  (or block number for older records)
+- A name holds up to 32 identity records, active and revoked together. The
+  owner sees "N of 32 identity records". A revoked identity can be removed to
+  free its slot, after a confirmation. Its old signed content no longer shows
+  as signed by the name, and the key can only be linked to the same name again.
+- At the limit, linking a new address stops before the wallet opens and says
+  to remove a revoked identity (or to revoke one and then remove it). Linking
+  an address the name already lists still works. The limit is
+  `XidContract.MAX_LINKED_IDENTITIES`, matching the chain's
+  `MaxLinkedIdentitiesPerName`.
 - The content root is computed from the active identities
 - The node sends users here with `?linkIdentity=<address>&returnTo=/<xite>/`
   to link the identity it just minted. The page shows a three-step wizard
@@ -165,6 +175,18 @@ your test environment, then run:
 EPIX_PLAYWRIGHT_MODULE=/absolute/path/to/playwright \
   node tests/registration-browser.cjs --run-live
 ```
+
+The linked identities checks need no node. They serve this checkout from a
+local static server, block all other requests, and save screenshots of the
+identities card at 390px and 1280px in light and dark:
+
+```sh
+EPIX_PLAYWRIGHT_MODULE=/absolute/path/to/playwright \
+  node tests/identities-browser.cjs
+```
+
+Screenshots go to `test-results/identities-browser` unless
+`EPIX_XAUTH_BROWSER_OUTPUT` is set.
 
 `EPIX_XAUTH_URL` overrides the local xAuth URL. Screenshots and results go to
 `test-results/registration-browser` unless `EPIX_XAUTH_BROWSER_OUTPUT` is set.
