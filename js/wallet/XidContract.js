@@ -253,6 +253,18 @@
       await Chain.withRpc(function (provider) {
         return provider.call({ from: from, to: ADDRESS, data: data });
       });
+      // Set the gas limit here, with a margin, instead of leaving it to ethers,
+      // which sends the bare estimate. A write can need a little more gas than
+      // an estimate made a moment earlier when the chain moved in between, and
+      // wallets such as MetaMask use the gas limit a page asks for as is. With
+      // no estimate, ethers and the wallet decide as before.
+      var gasLimit = null;
+      try {
+        var estimate = await Chain.withRpc(function (provider) {
+          return provider.estimateGas({ from: from, to: ADDRESS, data: data });
+        });
+        if (typeof estimate === "bigint" && estimate > 0n) gasLimit = estimate * 13n / 10n;
+      } catch (error) { /* the simulation above already passed */ }
       assertWallet();
       notify("pending");
       var signer = await Wallet.signer();
@@ -266,7 +278,9 @@
       var contract = new ethers.Contract(ADDRESS, ABI, signer);
       // Bind the reviewed account and network into the request as well as
       // checking them above. A last-moment wallet switch must not reroute it.
-      var tx = await contract[fn].apply(contract, (args || []).concat([{ from: from, chainId: Chain.ID }]));
+      var overrides = { from: from, chainId: Chain.ID };
+      if (gasLimit !== null) overrides.gasLimit = gasLimit;
+      var tx = await contract[fn].apply(contract, (args || []).concat([overrides]));
       notify("confirming", tx.hash);
       var receipt = await tx.wait();
       if (!receipt || receipt.status !== 1) throw new Error("Transaction failed");
