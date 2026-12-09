@@ -37,6 +37,28 @@
     return out;
   }
 
+  // xID identity errors from the chain, matched on the text the chain puts in
+  // its error message. The limits come from XidContract when it is loaded.
+  function limit(key, wording) {
+    var value = window.XidContract && XidContract[key];
+    return value ? wording.replace("{n}", value) : "";
+  }
+
+  var IDENTITY_ERRORS = [
+    [/too many linked identities/i, function () {
+      return "This name already has the most identity records it can hold" + limit("MAX_LINKED_IDENTITIES", " ({n})") + ". Remove a revoked identity to free a slot, then try again.";
+    }],
+    [/identity is not revoked/i, function () {
+      return "Only a revoked identity can be removed. Revoke it first, then remove it.";
+    }],
+    [/identity label is too long/i, function () {
+      return "The label is too long." + limit("MAX_IDENTITY_LABEL_BYTES", " Use up to {n} bytes.");
+    }],
+    [/identity address is too long/i, function () {
+      return "The identity address is too long." + limit("MAX_IDENTITY_ADDRESS_BYTES", " It can be up to {n} bytes.");
+    }]
+  ];
+
   window.TxErrors = {
     // Keep extract() as the original technical detail for troubleshooting.
     friendly: function (err) {
@@ -60,6 +82,10 @@
       }
       if (objects.some(function (e) { return e.code === "INSUFFICIENT_FUNDS"; }) || /insufficient funds|funds for gas/i.test(detail)) {
         return "There is not enough EPIX on Epix to cover the transaction. Check the required amount and add EPIX to this wallet.";
+      }
+      var text = [detail].concat(objects.map(function (e) { return typeof e.message === "string" ? e.message : ""; })).join("\n");
+      for (var i = 0; i < IDENTITY_ERRORS.length; i++) {
+        if (IDENTITY_ERRORS[i][0].test(text)) return IDENTITY_ERRORS[i][1]();
       }
       if (/aepix\b/i.test(detail)) return "The transaction could not be completed. Check the cost and your EPIX balance, or open the technical details.";
       return detail;

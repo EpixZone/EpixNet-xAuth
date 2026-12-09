@@ -69,6 +69,16 @@
       return len > 0 && len <= tiers[i].max_length && (i === 0 || len > tiers[i - 1].max_length);
     },
 
+    // A chain timestamp in unix seconds as a short local date ("Dec 8, 2026"),
+    // or "" when it is missing or zero.
+    date: function (seconds, locale) {
+      try {
+        var value = Number(BigInt(seconds));
+        if (!(value > 0)) return "";
+        return new Date(value * 1000).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
+      } catch (e) { return ""; }
+    },
+
     // A block number (bigint or string) with thousands separators.
     block: function (v) {
       try { return BigInt(v).toLocaleString(); } catch (e) { return String(v); }
