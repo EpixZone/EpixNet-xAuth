@@ -73,7 +73,9 @@
         return;
       }
       try {
-        var networkFee = await XidContract.estimateNetworkFee("register", [this.name, this.tld], context.address);
+        // Both registration transactions: the registration itself cannot be
+        // estimated before its commitment exists, so this is an allowance.
+        var networkFee = await XidContract.registrationNetworkFee(context.address, this.name, this.tld);
         if (!valid()) return;
         this.networkFeeValue = networkFee;
         this.estimateStatus = this.insufficient ? "insufficient" : "ready";

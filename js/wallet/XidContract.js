@@ -6,12 +6,14 @@
   var ADDRESS = "0x0000000000000000000000000000000000000900";
   var ZERO = "0x0000000000000000000000000000000000000000";
   var ABI = [
-    "function register(string name, string tld) returns (bool success)",
+    "function commitName(bytes32 commitment) returns (bool success)",
+    "function register(string name, string tld, bytes32 secret) returns (bool success)",
     "function transferName(string name, string tld, address newOwner) returns (bool success)",
     "function updateProfile(string name, string tld, string avatar, string bio) returns (bool success)",
     "function setDNSRecord(string name, string tld, uint16 recordType, string value, uint32 ttl) returns (bool success)",
     "function deleteDNSRecord(string name, string tld, uint16 recordType) returns (bool success)",
-    "function linkIdentity(string name, string tld, string identityAddress, string label, string rlnCommitment) returns (bool success)",
+    "function linkIdentity(string name, string tld, string identityAddress, string label, string rlnCommitment, bytes identitySignature) returns (bool success)",
+    "function setRlnCommitment(string name, string tld, string identityAddress, string rlnCommitment) returns (bool success)",
     "function unlinkIdentity(string name, string tld, string identityAddress) returns (bool success)",
     "function removeIdentity(string name, string tld, string identityAddress) returns (bool success)",
     "function setPrimaryName(string name, string tld) returns (bool success)",
@@ -25,6 +27,8 @@
     "function getLinkedIdentities(string name, string tld) view returns (string[] addresses, string[] labels, uint64[] addedAts, bool[] actives, uint64[] revokedAts, int64[] revokedAtTimes)",
     "function getPrimaryName(address owner) view returns (string name, string tld)",
     "function getContentRoot(string name, string tld) view returns (string root, uint64 updatedAt)",
+    "function getNameCommit(address owner, bytes32 commitment) view returns (uint64 committedAt, uint64 registerFrom, uint64 expiresAt)",
+    "event NameCommitted(address indexed owner, bytes32 commitment)",
     "event NameRegistered(address indexed owner, string name, string tld)",
     "event NameTransferred(address indexed from, address indexed to, string name, string tld)",
     "event ProfileUpdated(address indexed owner, string name, string tld)",
@@ -36,6 +40,16 @@
     "event PrimaryNameSet(address indexed owner, string name, string tld)",
     "event ContentRootUpdated(string name, string tld, string root)"
   ];
+
+  // The register and linkIdentity forms of chains before v0.7.6, which have
+  // neither commitments nor link proofs. Used until the upgrade height, so
+  // this page can ship before it.
+  var LEGACY_ABI = [
+    "function register(string name, string tld) returns (bool success)",
+    "function linkIdentity(string name, string tld, string identityAddress, string label, string rlnCommitment) returns (bool success)"
+  ];
+  // How long a "not upgraded yet" answer is trusted before asking again.
+  var LEGACY_RECHECK_MS = 30000;
 
   var DNS_RECORD_TYPES = [
     { type: 65280, label: "EPIXNET", title: "EpixNet xite (recommended)", field: "Xite address or URL", placeholder: "epix1... or your full EpixNet xite URL", help: "Point your name to a published xite. EpixNet uses this address when someone opens your name.", example: "Copy the epix1... xite address from its URL in EpixNet, or paste the full URL here." },
@@ -55,6 +69,40 @@
   var MAX_IDENTITY_LABEL_BYTES = 64;
   var MAX_IDENTITY_ADDRESS_BYTES = 128;
 
+  // Registering takes two transactions (EpixChain v0.7.6): a commitment that
+  // hides the name, then the registration that reveals it with the secret,
+  // from the next block on. A registration uses about 7.4 million gas on
+  // mainnet (December 2026), so until it can be estimated (after the
+  // commitment) the fee check allows 10 million, the same 1.3 margin write()
+  // adds to an estimate.
+  var REGISTER_GAS_ALLOWANCE = 10000000n;
+  var COMMIT_WAIT_MS = 180000;
+  var SECRET_PREFIX = "xid.commit.";
+  // Secrets of commitments not yet used, so a registration that stops after
+  // its first step continues with the same commitment. Kept in memory, and in
+  // localStorage where the page may use it.
+  var secrets = {};
+
+  function secretKey(owner, name, tld) {
+    return SECRET_PREFIX + String(owner).toLowerCase() + "." + name + "." + tld;
+  }
+
+  function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+
+  function linkProofError(reason) {
+    var text = String(reason || "");
+    var error;
+    if (/unknown command/i.test(text)) {
+      error = new Error("Update EpixNet to link this identity. Linking now needs the identity to sign the link, and this EpixNet version cannot.");
+    } else if (/does not hold the identity/i.test(text)) {
+      error = new Error("This computer does not hold this identity, so it cannot sign the link. Open xID on the computer that holds it and link it there.");
+    } else {
+      error = new Error("EpixNet could not sign the link for this identity." + (text ? " " + text : ""));
+    }
+    error.code = "IDENTITY_PROOF_UNAVAILABLE";
+    return error;
+  }
+
   function utf8Length(value) {
     return new TextEncoder().encode(String(value || "")).length;
   }
@@ -66,6 +114,7 @@
     MAX_LINKED_IDENTITIES: MAX_LINKED_IDENTITIES,
     MAX_IDENTITY_LABEL_BYTES: MAX_IDENTITY_LABEL_BYTES,
     MAX_IDENTITY_ADDRESS_BYTES: MAX_IDENTITY_ADDRESS_BYTES,
+    REGISTER_GAS_ALLOWANCE: REGISTER_GAS_ALLOWANCE,
     DNS_RECORD_TYPES: DNS_RECORD_TYPES,
     iface: null,
 
@@ -122,6 +171,31 @@
       return this.iface;
     },
 
+    legacyInterface: function () {
+      if (!this.legacyIface) this.legacyIface = new ethers.Interface(LEGACY_ABI);
+      return this.legacyIface;
+    },
+
+    // Whether the chain has registration commitments and link proofs
+    // (v0.7.6 and later). A chain without them answers the new view with "no
+    // method with id"; any other failure is passed on, not taken as an answer.
+    commitsRequired: async function () {
+      if (this.commitsKnown) return true;
+      if (this.legacyUntil && Date.now() < this.legacyUntil) return false;
+      try {
+        await this.read("getNameCommit", [ZERO, ethers.ZeroHash]);
+      } catch (error) {
+        var text = String((error && (error.shortMessage || error.message)) || "");
+        if (error && error.code === "CALL_EXCEPTION" && /no method with id/i.test(text)) {
+          this.legacyUntil = Date.now() + LEGACY_RECHECK_MS;
+          return false;
+        }
+        throw error;
+      }
+      this.commitsKnown = true;
+      return true;
+    },
+
     // A view call through the node, with endpoint failover. Returns the raw
     // ethers Result (index into it, or read named outputs).
     read: function (fn, args) {
@@ -133,8 +207,11 @@
 
     // Uses the RPC's gas estimate and current fee ceiling. The wallet still
     // sets the final transaction fee; an unavailable estimate is never zero.
-    estimateNetworkFee: function (fn, args, from) {
-      var data = this.interface().encodeFunctionData(fn, args || []);
+    estimateNetworkFee: function (fn, args, from, extraGas) {
+      return this.estimateDataFee(this.interface().encodeFunctionData(fn, args || []), from, extraGas);
+    },
+
+    estimateDataFee: function (data, from, extraGas) {
       return Chain.withRpc(async function (provider) {
         var values = await Promise.all([
           provider.estimateGas({ from: from, to: ADDRESS, data: data }),
@@ -145,15 +222,136 @@
         if (typeof gas !== "bigint" || gas <= 0n || typeof price !== "bigint" || price < 0n) {
           throw new Error("The network fee estimate is unavailable.");
         }
-        return gas * price;
+        return (gas + (extraGas || 0n)) * price;
       });
+    },
+
+    // The network fee of both registration steps: the commitment's estimate
+    // and the allowance for the registration, which cannot be estimated
+    // before the commitment exists.
+    registrationNetworkFee: async function (from, name, tld) {
+      if (!(await this.commitsRequired())) {
+        return this.estimateDataFee(this.legacyInterface().encodeFunctionData("register", [name, tld]), from);
+      }
+      return this.estimateNetworkFee("commitName", [ethers.hexlify(ethers.randomBytes(32))], from, REGISTER_GAS_ALLOWANCE);
+    },
+
+    // sha256(name || 0x00 || tld || 0x00 || owner || secret), as the chain
+    // computes it. The owner is in the hash, so a copied commitment is of no
+    // use to another account.
+    nameCommitment: function (name, tld, owner, secret) {
+      return ethers.sha256(ethers.concat([
+        ethers.toUtf8Bytes(name), "0x00", ethers.toUtf8Bytes(tld), "0x00", ethers.getAddress(owner), secret
+      ]));
+    },
+
+    pendingSecret: function (owner, name, tld) {
+      var key = secretKey(owner, name, tld);
+      if (secrets[key]) return secrets[key];
+      try {
+        var stored = window.localStorage.getItem(key);
+        if (/^0x[0-9a-f]{64}$/.test(stored || "")) return stored;
+      } catch (e) { /* storage is unavailable in this page */ }
+      return null;
+    },
+
+    keepSecret: function (owner, name, tld, secret) {
+      var key = secretKey(owner, name, tld);
+      secrets[key] = secret;
+      try { window.localStorage.setItem(key, secret); } catch (e) { /* memory only */ }
+    },
+
+    dropSecret: function (owner, name, tld) {
+      var key = secretKey(owner, name, tld);
+      delete secrets[key];
+      try { window.localStorage.removeItem(key); } catch (e) { /* memory only */ }
+    },
+
+    // The commitment of `secret` when the chain still accepts it, or null.
+    usableCommit: async function (owner, name, tld, secret) {
+      var commitment = this.nameCommitment(name, tld, owner, secret);
+      var values = await Promise.all([
+        this.read("getNameCommit", [owner, commitment]),
+        Chain.withRpc(function (provider) { return provider.getBlockNumber(); })
+      ]);
+      var commit = values[0], height = BigInt(values[1]);
+      if (!commit || commit[0] === 0n || height + 1n > commit[2]) return null;
+      return { committedAt: commit[0], registerFrom: commit[1], expiresAt: commit[2] };
+    },
+
+    // Resolves once the latest block is at `height`. The simulation before
+    // the registration runs on the latest block, so waiting only for a
+    // transaction to land later is not enough.
+    waitForHeight: async function (height) {
+      var deadline = Date.now() + COMMIT_WAIT_MS;
+      for (;;) {
+        var current = await Chain.withRpc(function (provider) { return provider.getBlockNumber(); });
+        if (BigInt(current) >= height) return;
+        if (Date.now() > deadline) throw new Error("The chain has not produced a new block. Try again in a minute; your reservation stays valid for about a day.");
+        await sleep(2000);
+      }
+    },
+
+    // The Cosmos chain ID the identity's signature names, read once.
+    cosmosChainId: async function () {
+      if (this.chainIdValue) return this.chainIdValue;
+      var res = await Rest.get("/cosmos/base/tendermint/v1beta1/node_info");
+      var network = res && res.ok && res.data && res.data.default_node_info && res.data.default_node_info.network;
+      if (typeof network !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(network)) throw new Error("Could not read the chain ID. Try again.");
+      this.chainIdValue = network;
+      return network;
+    },
+
+    // The identity's signature for linking it to name.tld, as bytes. The
+    // chain needs none to re-link an identity that is active on the name (a
+    // new label or commitment), so that works from any computer.
+    linkProof: async function (name, tld, identity) {
+      var peers = this.peersFrom(await this.read("getLinkedIdentities", [name, tld]));
+      if (peers.some(function (p) { return p.address === identity && p.active === true; })) return "0x";
+      var chainId = await this.cosmosChainId();
+      var res;
+      try {
+        res = await Page.cmd("identityLinkProof", {
+          auth_address: identity, chain_id: chainId, name: String(name).toLowerCase(),
+          tld: String(tld).toLowerCase(), owner: Bech32.evmToBech32(Wallet.address)
+        });
+      } catch (e) { throw linkProofError(e && e.message ? e.message : e); }
+      if (!res || res.error || typeof res.signature !== "string") throw linkProofError(res && res.error);
+      var bytes;
+      try { bytes = ethers.decodeBase64(res.signature); } catch (e) { bytes = null; }
+      if (!bytes || bytes.length !== 65) throw linkProofError("It returned a malformed signature.");
+      return ethers.hexlify(bytes);
+    },
+
+    // Registration funds: the fee and the network fee from `estimate` must
+    // both fit in the balance. A failed estimate leaves the check to the
+    // simulation, which still refuses what the account cannot pay.
+    checkRegistrationFunds: async function (from, fee, estimate, assertWallet) {
+      var balance = await Chain.withRpc(function (provider) { return provider.getBalance(from); });
+      if (typeof balance !== "bigint" || balance < 0n) throw new Error("Could not check your EPIX balance. Try again.");
+      var networkFee = null;
+      if (balance >= fee) {
+        try { networkFee = await estimate(); }
+        catch (error) { /* The mandatory simulation still checks spendable funds. */ }
+      }
+      assertWallet();
+      var required = fee + (networkFee === null ? 0n : networkFee);
+      if (balance < required) {
+        var low = new Error("Your wallet does not have enough EPIX on Epix for this registration.");
+        low.code = "REGISTRATION_BALANCE_LOW";
+        low.balance = balance;
+        low.registrationFee = fee;
+        low.networkFee = networkFee;
+        low.required = required;
+        throw low;
+      }
     },
 
     checkRegistrationFee: async function (args, quoted) {
       if (typeof quoted !== "bigint" || quoted < 0n) {
         throw new Error("Review the current registration fee before trying again.");
       }
-      var current = await this.read("getRegistrationFee", args);
+      var current = await this.read("getRegistrationFee", args.slice(0, 2));
       if (typeof current !== "bigint" || current < 0n) throw new Error("The current registration fee is unavailable.");
       if (current !== quoted) {
         var error = new Error("The registration price changed. Review the updated fee before confirming.");
@@ -215,10 +413,63 @@
     },
 
     // Simulate against the node, then send through the wallet and wait for
-    // the receipt. `onStatus(status, hash?)` is called at every transition.
+    // the receipt. `onStatus(status, hash?, step?)` is called at every
+    // transition; `step` ({index, total}) marks the steps of a registration.
+    // register takes [name, tld] and sends both of its transactions;
+    // linkIdentity takes five arguments and adds the identity's signature.
     write: async function (fn, args, onStatus, options) {
       var notify = onStatus || function () {};
-      var data = this.interface().encodeFunctionData(fn, args || []);
+      var count = (args || []).length;
+      if ((fn === "register" && count === 2) || (fn === "linkIdentity" && count === 5)) {
+        if (!Wallet.address) throw new Error("Connect your wallet first.");
+        if (!(await this.commitsRequired())) {
+          return this.send(fn, args, notify, Object.assign({}, options, { legacy: true }));
+        }
+        if (fn === "register") return this.registerWithCommit(args, notify, options);
+        args = args.concat([await this.linkProof(args[0], args[1], args[2])]);
+      }
+      return this.send(fn, args, notify, options);
+    },
+
+    registerWithCommit: async function (args, notify, options) {
+      var name = String(args[0]).toLowerCase(), tld = String(args[1]).toLowerCase();
+      var from = Wallet.address, raw = Wallet.raw;
+      var step = function (index) { return function (status, hash) { notify(status, hash, { index: index, total: 2 }); }; };
+      var assertWallet = function () {
+        if (!from || !Wallet.address || Wallet.address.toLowerCase() !== String(from).toLowerCase() || Wallet.raw !== raw) {
+          throw new Error("Your wallet changed. Review the details and try again.");
+        }
+      };
+      if (!from) throw new Error("Connect your wallet first.");
+      step(1)("simulating");
+      var quoted = options && options.registrationFee !== undefined;
+      var secret = this.pendingSecret(from, name, tld);
+      var commit = secret ? await this.usableCommit(from, name, tld, secret) : null;
+      if (!commit) {
+        if (quoted) {
+          await this.checkRegistrationFee([name, tld], options.registrationFee);
+          assertWallet();
+          var self = this;
+          await this.checkRegistrationFunds(from, options.registrationFee, function () { return self.registrationNetworkFee(from, name, tld); }, assertWallet);
+        }
+        secret = ethers.hexlify(ethers.randomBytes(32));
+        this.keepSecret(from, name, tld, secret);
+        await this.send("commitName", [this.nameCommitment(name, tld, from, secret)], step(1));
+        assertWallet();
+        commit = await this.usableCommit(from, name, tld, secret);
+        if (!commit) throw new Error("The name reservation is not on chain yet. Try again in a moment.");
+      }
+      step(2)("waiting");
+      await this.waitForHeight(commit.registerFrom);
+      assertWallet();
+      var receipt = await this.send("register", [name, tld, secret], step(2), options);
+      this.dropSecret(from, name, tld);
+      return receipt;
+    },
+
+    send: async function (fn, args, notify, options) {
+      var legacy = !!(options && options.legacy);
+      var data = (legacy ? this.legacyInterface() : this.interface()).encodeFunctionData(fn, args || []);
       var from = Wallet.address, raw = Wallet.raw;
       var quoted = fn === "register" && options && options.registrationFee !== undefined;
       var assertWallet = function () {
@@ -231,24 +482,8 @@
       if (quoted) {
         await this.checkRegistrationFee(args, options.registrationFee);
         assertWallet();
-        var balance = await Chain.withRpc(function (provider) { return provider.getBalance(from); });
-        if (typeof balance !== "bigint" || balance < 0n) throw new Error("Could not check your EPIX balance. Try again.");
-        var networkFee = null;
-        if (balance >= options.registrationFee) {
-          try { networkFee = await this.estimateNetworkFee(fn, args, from); }
-          catch (error) { /* The mandatory simulation below still checks spendable funds. */ }
-        }
-        assertWallet();
-        var required = options.registrationFee + (networkFee === null ? 0n : networkFee);
-        if (balance < required) {
-          var low = new Error("Your wallet does not have enough EPIX on Epix for this registration.");
-          low.code = "REGISTRATION_BALANCE_LOW";
-          low.balance = balance;
-          low.registrationFee = options.registrationFee;
-          low.networkFee = networkFee;
-          low.required = required;
-          throw low;
-        }
+        var self = this;
+        await this.checkRegistrationFunds(from, options.registrationFee, function () { return self.estimateDataFee(data, from); }, assertWallet);
       }
       await Chain.withRpc(function (provider) {
         return provider.call({ from: from, to: ADDRESS, data: data });
@@ -275,7 +510,7 @@
         throw new Error("Your wallet changed. Review the details and try again.");
       }
       assertWallet();
-      var contract = new ethers.Contract(ADDRESS, ABI, signer);
+      var contract = new ethers.Contract(ADDRESS, legacy ? LEGACY_ABI : ABI, signer);
       // Bind the reviewed account and network into the request as well as
       // checking them above. A last-moment wallet switch must not reroute it.
       var overrides = { from: from, chainId: Chain.ID };

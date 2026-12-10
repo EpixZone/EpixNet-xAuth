@@ -19,6 +19,13 @@ function setup(options = {}) {
     Chain: {
       DEFAULT_TLD: 'epix',
       withRpc: async callback => callback({ call: async request => {
+        // The identity list linking reads to decide whether a signature is
+        // needed. It is a view call, not the write's pre-flight.
+        const read = context.XidContract.interface().parseTransaction({ data: request.data });
+        if (read && read.name === 'getNameCommit') return context.XidContract.interface().encodeFunctionResult('getNameCommit', [0n, 0n, 0n]);
+        if (read && read.name === 'getLinkedIdentities') {
+          return context.XidContract.interface().encodeFunctionResult('getLinkedIdentities', context.chainLinked || [[], [], [], [], [], []]);
+        }
         simulations.push(request);
         if (options.simulate) return options.simulate(request);
         // This suite ends at the real ABI/preflight boundary. Nothing is sent.
@@ -26,7 +33,10 @@ function setup(options = {}) {
       } })
     },
     Wallet: { address: OWNER, signer: async () => { signerCalls++; throw new Error('Signing is forbidden in this test'); } },
-    Rest: { dns: options.dns || (async () => ({ ok: true, data: { records: [] } })) }
+    Rest: {
+      dns: options.dns || (async () => ({ ok: true, data: { records: [] } })),
+      get: async () => ({ ok: true, data: { default_node_info: { network: 'epix_1916-1' } } })
+    }
   };
   context.window = context;
   vm.createContext(context);
@@ -322,7 +332,8 @@ test('wallet changes clear the editor and ignore late transaction status and suc
 // --- Linking carries the RLN commitment ----------------------------------
 
 const COMMITMENT = 'ab'.repeat(32);
-const LINK = new ethers.Interface(['function linkIdentity(string name, string tld, string identityAddress, string label, string rlnCommitment)']);
+const LINK = new ethers.Interface(['function linkIdentity(string name, string tld, string identityAddress, string label, string rlnCommitment, bytes identitySignature)']);
+const PROOF = '0x' + '07'.repeat(65);
 
 async function settle() { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); }
 
@@ -331,12 +342,13 @@ function linkSetup({ nodeCommitment, chainCommitment, linked, restFails } = {}) 
   const { c, page, address } = ctx;
   c.Page.cmd = async method => method === 'identityRlnCommitment'
     ? (nodeCommitment ? { commitment: nodeCommitment } : { error: 'this node does not hold that identity' })
-    : null;
+    : method === 'identityLinkProof' ? { signature: Buffer.from(PROOF.slice(2), 'hex').toString('base64') } : null;
   c.Rest.identities = async () => {
     if (restFails) throw new Error('REST down');
     return { identities: [{ address, active: true, rln_commitment: chainCommitment || '' }] };
   };
   page.identities = linked ? [{ address, active: true }] : [];
+  c.chainLinked = linked ? [[address], ['laptop'], [1n], [true], [0n], [0n]] : [[], [], [], [], [], []];
   page.linked.identityAddress = address;
   page.linked.identityLabel = 'laptop';
   return ctx;
@@ -344,26 +356,27 @@ function linkSetup({ nodeCommitment, chainCommitment, linked, restFails } = {}) 
 
 function sentLink(simulations) {
   const data = simulations.at(-1).data;
-  assert.equal(data.slice(0, 10), '0x7832ca39', 'the five-argument selector the chain expects');
+  assert.equal(data.slice(0, 10), LINK.getFunction('linkIdentity').selector, 'the six-argument selector the chain expects');
   return [...LINK.decodeFunctionData('linkIdentity', data)];
 }
 
 test('a hand link of an identity this node holds carries its commitment', async () => {
   const { page, address, simulations } = linkSetup({ nodeCommitment: COMMITMENT });
   await page.linked.handleLink(); await settle();
-  assert.deepEqual(sentLink(simulations), ['alice', 'epix', address, 'laptop', COMMITMENT]);
+  assert.deepEqual(sentLink(simulations), ['alice', 'epix', address, 'laptop', COMMITMENT, PROOF]);
 });
 
 test('relinking an identity keeps the commitment already on chain', async () => {
   const { page, address, simulations } = linkSetup({ linked: true, chainCommitment: COMMITMENT });
   await page.linked.handleLink(); await settle();
-  assert.deepEqual(sentLink(simulations), ['alice', 'epix', address, 'laptop', COMMITMENT]);
+  // Active on the name: the chain needs no new signature for a re-link.
+  assert.deepEqual(sentLink(simulations), ['alice', 'epix', address, 'laptop', COMMITMENT, '0x']);
 });
 
 test('a new identity this node does not hold links without a commitment', async () => {
   const { page, address, simulations } = linkSetup();
   await page.linked.handleLink(); await settle();
-  assert.deepEqual(sentLink(simulations), ['alice', 'epix', address, 'laptop', '']);
+  assert.deepEqual(sentLink(simulations), ['alice', 'epix', address, 'laptop', '', PROOF]);
 });
 
 test('relinking refuses when the chain cannot say which commitment to keep', async () => {

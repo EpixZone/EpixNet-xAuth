@@ -10,7 +10,7 @@ const { h } = require('../js/lib/maquette.js');
 
 const OWNER = '0x1111111111111111111111111111111111111111';
 const STRANGER = '0x3333333333333333333333333333333333333333';
-const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
 
 function load(context, files) {
   context.window = context;
@@ -32,16 +32,29 @@ function namePage() {
   let signerCalls = 0;
   const context = load({
     ethers, h, URL, TextEncoder, Intl, Date, setTimeout, clearTimeout,
-    Page: { render() {}, handleLinkClick() {}, auth_address: null, cmd: async (method, params) => { commands.push(method); return { commitment: '' }; } },
+    Page: { render() {}, handleLinkClick() {}, auth_address: null, cmd: async (method, params) => { commands.push(method); return method === 'identityLinkProof' ? { signature: Buffer.alloc(65, 7).toString('base64') } : { commitment: '' }; } },
     Chain: {
       DEFAULT_TLD: 'epix',
-      withRpc: async callback => callback({ call: async request => { simulations.push(request); throw new Error('Simulation stopped for test'); } })
+      withRpc: async callback => callback({ call: async request => {
+        // The identity list linking reads first is a view call, not the pre-flight.
+        const iface = context.XidContract.interface(), read = iface.parseTransaction({ data: request.data });
+        if (read && read.name === 'getNameCommit') return iface.encodeFunctionResult('getNameCommit', [0n, 0n, 0n]);
+        if (read && read.name === 'getLinkedIdentities') {
+          const list = context.page.identities;
+          return iface.encodeFunctionResult('getLinkedIdentities', [list.map(p => p.address), list.map(p => p.label), list.map(p => p.addedAt), list.map(p => p.active), list.map(p => p.revokedAt), list.map(p => p.revokedAtTime)]);
+        }
+        simulations.push(request);
+        throw new Error('Simulation stopped for test');
+      } })
     },
     Wallet: { address: OWNER, signer: async () => { signerCalls++; throw new Error('Signing is forbidden in this test'); } },
-    Rest: { dns: async () => ({ ok: true, data: { records: [] } }), identities: async () => ({ identities: [] }) }
+    Rest: {
+      dns: async () => ({ ok: true, data: { records: [] } }), identities: async () => ({ identities: [] }),
+      get: async () => ({ ok: true, data: { default_node_info: { network: 'epix_1916-1' } } })
+    }
   }, ['utils/Bech32.js', 'utils/Format.js', 'utils/Text.js', 'wallet/TxErrors.js', 'wallet/XidContract.js', 'wallet/TxState.js', 'pages/NameDetailPage.js']);
   context.window = context;
-  const page = new context.NameDetailPage();
+  const page = context.page = new context.NameDetailPage();
   page.name = 'alice';
   page.tld = 'epix';
   page.owner = OWNER;

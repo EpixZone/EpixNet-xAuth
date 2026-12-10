@@ -14,9 +14,15 @@ function deferred() {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
+const PROOF = Buffer.alloc(65, 7).toString('base64');
+const NO_COMMIT = [0n, 0n, 0n];
 function setup() {
-  const calls = { signers: 0, sends: 0, simulations: 0, estimates: 0, quotes: 0 };
+  const calls = { signers: 0, sends: 0, simulations: 0, estimates: 0, quotes: 0, sent: [], commands: [] };
+  // A chain whose height moves one block per read; commitName stores the
+  // commitment at the current height, as the precompile does.
+  const chain = { height: 100n, commits: {}, linked: [[], [], [], [], [], []] };
   const provider = {
+    getBlockNumber: async () => Number(chain.height++),
     getBalance: async () => 20000n * UNIT,
     estimateGas: async () => { calls.estimates++; return 100000n; },
     getFeeData: async () => ({ maxFeePerGas: 1000000000n, gasPrice: 1n }),
@@ -26,8 +32,15 @@ function setup() {
     console, setTimeout, clearTimeout, URL, TextEncoder,
     document: { addEventListener() {} },
     Chain: { ID: 1916, withRpc: fn => Promise.resolve().then(() => fn(provider)), evmTxUrl: hash => '/tx/' + hash },
-    Page: { render() {}, onWalletChanged() {} },
-    Rest: { cosmosTxHash: async () => null },
+    Page: {
+      render() {}, onWalletChanged() {},
+      cmd: async (method, params) => { calls.commands.push([method, params]); return { auth_address: params.auth_address, signature: PROOF }; }
+    },
+    Rest: {
+      cosmosTxHash: async () => null,
+      get: async path => path === '/cosmos/base/tendermint/v1beta1/node_info'
+        ? { ok: true, data: { default_node_info: { network: 'epix_1916-1' } } } : { ok: false, data: null }
+    },
     Bech32: { evmToBech32: () => 'epix1test' },
     ethers: {
       ...ethers,
@@ -35,8 +48,17 @@ function setup() {
         constructor() {
           return new Proxy({}, { get: (_, fn) => async (...args) => {
             if (fn === 'getRegistrationFee') { calls.quotes++; return c.liveFee; }
+            if (fn === 'getNameCommit') {
+              calls.detections = (calls.detections || 0) + 1;
+              if (chain.legacy === 'down') throw Object.assign(new Error('Failed to fetch'), { code: 'NETWORK_ERROR' });
+              if (chain.legacy) throw Object.assign(new Error('execution reverted'), { code: 'CALL_EXCEPTION', shortMessage: 'execution reverted: "no method with id: 0x5f300bde"' });
+              return chain.commits[args[1]] || NO_COMMIT;
+            }
+            if (fn === 'getLinkedIdentities') return chain.linked;
             calls.sends++;
             calls.sentArguments = args;
+            calls.sent.push({ fn, args: args.slice(0, -1) });
+            if (fn === 'commitName') chain.commits[args[0]] = [chain.height, chain.height + 1n, chain.height + 14400n];
             return { hash: '0xreceipt', wait: async () => ({ status: 1 }) };
           } });
         }
@@ -56,7 +78,7 @@ function setup() {
   load('XidContract.js');
   load('RegistrationCost.js');
   load('TxState.js');
-  return { c, calls, provider, cost: new c.RegistrationCost() };
+  return { c, calls, chain, provider, cost: new c.RegistrationCost() };
 }
 
 test('registration cost uses exact integers and includes the RPC fee ceiling', async () => {
@@ -65,8 +87,11 @@ test('registration cost uses exact integers and includes the RPC fee ceiling', a
   provider.getBalance = async () => fee + 99999999999999n;
   await cost.setQuote('exact', 'epix', fee);
   assert.equal(cost.fee, fee);
-  assert.equal(cost.networkFee, 100000000000000n);
-  assert.equal(cost.total, fee + 100000000000000n);
+  // The commitment's estimate plus the allowance for the registration,
+  // which cannot be estimated before its commitment exists.
+  const network = (100000n + c.XidContract.REGISTER_GAS_ALLOWANCE) * 1000000000n;
+  assert.equal(cost.networkFee, network);
+  assert.equal(cost.total, fee + network);
   assert.equal(cost.balance, fee + 99999999999999n);
   assert.equal(c.Wallet.balanceRaw, cost.balance);
   assert.equal(cost.insufficient, true, 'a one-atomic-unit shortfall is not rounded away');
@@ -196,9 +221,10 @@ test('a late chain response from an old wallet cannot replace the new connection
 test('fee estimation uses gasPrice when no fee ceiling is available and rejects missing values', async () => {
   const { c, provider } = setup();
   provider.getFeeData = async () => ({ maxFeePerGas: null, gasPrice: 3n });
-  assert.equal(await c.XidContract.estimateNetworkFee('register', ['alice', 'epix'], A), 300000n);
+  assert.equal(await c.XidContract.estimateNetworkFee('commitName', [ethers.ZeroHash], A), 300000n);
+  assert.equal(await c.XidContract.estimateNetworkFee('commitName', [ethers.ZeroHash], A, 5n), 300015n);
   provider.getFeeData = async () => ({ maxFeePerGas: null, gasPrice: null });
-  await assert.rejects(c.XidContract.estimateNetworkFee('register', ['alice', 'epix'], A), /unavailable/);
+  await assert.rejects(c.XidContract.estimateNetworkFee('commitName', [ethers.ZeroHash], A), /unavailable/);
 });
 
 test('a changed quoted fee stops registration before any wallet request', async () => {
@@ -243,10 +269,11 @@ test('raw EVM funds do not bypass the spendable-balance simulation', async () =>
 
 test('fee changes while obtaining the signer stop the final send', async () => {
   const { c, calls } = setup();
-  c.Wallet.signer = async () => { calls.signers++; c.liveFee += UNIT; return {}; };
+  // The fee changes as the wallet opens for the second step, the registration.
+  c.Wallet.signer = async () => { if (++calls.signers === 2) c.liveFee += UNIT; return {}; };
   await assert.rejects(c.XidContract.write('register', ['alice', 'epix'], null, { registrationFee: c.liveFee }), error => error.code === 'REGISTRATION_FEE_CHANGED');
-  assert.equal(calls.quotes, 2);
-  assert.equal(calls.sends, 0);
+  assert.equal(calls.quotes, 3, 'before the commitment, before and after opening the wallet for the registration');
+  assert.deepEqual(calls.sent.map(sent => sent.fn), ['commitName'], 'only the commitment went out');
 });
 
 test('an account change during simulation cannot send from a different wallet', async () => {
@@ -262,6 +289,7 @@ test('ordinary linking retains its simulation, wallet and receipt lifecycle with
   const statuses = [];
   const receipt = await c.XidContract.write('linkIdentity', ['alice', 'epix', 'epix1identity', 'epixnet', ''], status => statuses.push(status));
   assert.equal(receipt.status, 1);
+  assert.equal(calls.sent[0].args[5], ethers.hexlify(Buffer.from(PROOF, 'base64')), 'the identity signature rides on the link');
   assert.deepEqual(statuses, ['simulating', 'pending', 'confirming', 'success']);
   assert.equal(calls.quotes, 0);
   // One gas estimate, for the gas limit; no registration fee or balance checks.
@@ -313,4 +341,173 @@ test('a write without a gas estimate still goes out and leaves the limit to the 
   const overrides = calls.sentArguments[calls.sentArguments.length - 1];
   assert.equal(overrides.gasLimit, undefined);
   assert.equal(calls.sends, 1);
+});
+
+// --- Two-step registration (EpixChain v0.7.6) -----------------------------
+
+test('the commitment is the one the chain computes', () => {
+  const { c } = setup();
+  // EpixChain x/xid/types ComputeNameCommitment, pinned there as well.
+  assert.equal(c.XidContract.nameCommitment('alice', 'epix', A, '0x' + '22'.repeat(32)),
+    '0x9d2011961c4d9eec71e3b4500fe9dd7169c0685b318b42d333722d699c3f851d');
+});
+
+test('registering commits first, waits a block, then reveals the secret', async () => {
+  const { c, calls, chain } = setup();
+  const seen = [];
+  const receipt = await c.XidContract.write('register', ['Alice', 'EPIX'], (status, hash, step) => seen.push(step.index + ':' + status), { registrationFee: c.liveFee });
+  assert.equal(receipt.status, 1);
+  assert.deepEqual(calls.sent.map(sent => sent.fn), ['commitName', 'register']);
+  const commitment = calls.sent[0].args[0], [name, tld, secret] = calls.sent[1].args;
+  assert.deepEqual([name, tld], ['alice', 'epix'], 'the lowercase name the chain hashes');
+  assert.match(secret, /^0x[0-9a-f]{64}$/);
+  assert.equal(c.XidContract.nameCommitment(name, tld, A, secret), commitment, 'the revealed secret opens the commitment');
+  assert.ok(chain.commits[commitment], 'the registration uses the commitment that went out');
+  assert.deepEqual(seen, ['1:simulating', '1:simulating', '1:pending', '1:confirming', '1:success',
+    '2:waiting', '2:simulating', '2:pending', '2:confirming', '2:success']);
+  assert.equal(c.XidContract.pendingSecret(A, 'alice', 'epix'), null, 'a used secret is dropped');
+});
+
+test('the registration waits until the latest block is past the commitment', async () => {
+  const { c, chain } = setup();
+  let readsAt = null;
+  const wait = c.XidContract.waitForHeight;
+  c.XidContract.waitForHeight = async function (height) { await wait.call(this, height); readsAt = chain.height - 1n; return height; };
+  await c.XidContract.write('register', ['alice', 'epix'], null, { registrationFee: c.liveFee });
+  const [committedAt, registerFrom] = Object.values(chain.commits)[0];
+  assert.equal(registerFrom, committedAt + 1n);
+  assert.ok(readsAt >= registerFrom, 'the pre-flight simulation runs on a block where the commitment is old enough');
+});
+
+test('a registration stopped after its commitment continues without a second one', async () => {
+  const { c, calls } = setup();
+  let signer = 0;
+  c.Wallet.signer = async () => {
+    if (++signer === 2) throw Object.assign(new Error('rejected'), { code: 'ACTION_REJECTED' });
+    return {};
+  };
+  await assert.rejects(c.XidContract.write('register', ['alice', 'epix'], null, { registrationFee: c.liveFee }), /rejected/);
+  assert.deepEqual(calls.sent.map(sent => sent.fn), ['commitName']);
+  assert.ok(c.XidContract.pendingSecret(A, 'alice', 'epix'), 'the secret is kept for the retry');
+  await c.XidContract.write('register', ['alice', 'epix'], null, { registrationFee: c.liveFee });
+  assert.deepEqual(calls.sent.map(sent => sent.fn), ['commitName', 'register'], 'the retry reuses the commitment');
+});
+
+test('an expired commitment is replaced by a new one', async () => {
+  const { c, calls, chain } = setup();
+  const old = '0x' + '33'.repeat(32);
+  c.XidContract.keepSecret(A, 'alice', 'epix', old);
+  chain.commits[c.XidContract.nameCommitment('alice', 'epix', A, old)] = [1n, 2n, 50n];
+  await c.XidContract.write('register', ['alice', 'epix'], null, { registrationFee: c.liveFee });
+  assert.deepEqual(calls.sent.map(sent => sent.fn), ['commitName', 'register']);
+  assert.notEqual(calls.sent[1].args[2], old);
+});
+
+test('a short balance stops the registration before the commitment', async () => {
+  const { c, calls, provider } = setup();
+  // Enough for the fee and the commitment, not for the registration's gas.
+  provider.getBalance = async () => c.liveFee + 200000n * 1000000000n;
+  await assert.rejects(c.XidContract.write('register', ['alice', 'epix'], null, { registrationFee: c.liveFee }), error => error.code === 'REGISTRATION_BALANCE_LOW');
+  assert.equal(calls.sends, 0);
+});
+
+test('a wallet switch between the two steps stops the registration', async () => {
+  const { c, calls } = setup();
+  // Step 2 would read the new address afresh, so the check between the
+  // steps is what stops it.
+  c.XidContract.waitForHeight = async () => { c.Wallet.address = B; };
+  await assert.rejects(c.XidContract.write('register', ['alice', 'epix'], null, { registrationFee: c.liveFee }), /wallet changed/);
+  assert.deepEqual(calls.sent.map(sent => sent.fn), ['commitName']);
+});
+
+// --- Identity link proofs -------------------------------------------------
+
+test('linking asks this node to sign the statement for the chain, name and owner', async () => {
+  const { c, calls } = setup();
+  await c.XidContract.write('linkIdentity', ['Alice', 'epix', 'epix1identity', 'phone', '']);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.commands)), [['identityLinkProof', { auth_address: 'epix1identity', chain_id: 'epix_1916-1', name: 'alice', tld: 'epix', owner: 'epix1test' }]]);
+  assert.equal(calls.sent[0].args.length, 6);
+});
+
+test('re-linking an active identity sends no signature and asks the node nothing', async () => {
+  const { c, calls, chain } = setup();
+  chain.linked = [['epix1identity'], ['phone'], [1n], [true], [0n], [0n]];
+  await c.XidContract.write('linkIdentity', ['alice', 'epix', 'epix1identity', 'laptop', '']);
+  assert.deepEqual(calls.commands, []);
+  assert.equal(calls.sent[0].args[5], '0x');
+});
+
+test('a revoked identity needs a new signature', async () => {
+  const { c, calls, chain } = setup();
+  chain.linked = [['epix1identity'], ['phone'], [1n], [false], [9n], [1n]];
+  await c.XidContract.write('linkIdentity', ['alice', 'epix', 'epix1identity', 'phone', '']);
+  assert.equal(calls.commands.length, 1);
+  assert.equal(calls.sent[0].args[5].length, 2 + 130);
+});
+
+test('a node that cannot sign stops the link before the wallet with a clear reason', async () => {
+  for (const [reply, wording] of [
+    [{ error: 'unknown command: identityLinkProof' }, /Update EpixNet/],
+    [{ error: 'This node does not hold the identity epix1identity' }, /Open xID on the computer that holds it/],
+    [{ signature: 'AAAA' }, /malformed signature/]
+  ]) {
+    const { c, calls } = setup();
+    c.Page.cmd = async () => reply;
+    await assert.rejects(c.XidContract.write('linkIdentity', ['alice', 'epix', 'epix1identity', 'phone', '']), error => {
+      assert.equal(error.code, 'IDENTITY_PROOF_UNAVAILABLE');
+      assert.match(c.TxErrors.friendly(error), wording);
+      return true;
+    });
+    assert.equal(calls.signers, 0);
+    assert.equal(calls.sends, 0);
+  }
+});
+
+// --- Before the v0.7.6 upgrade height --------------------------------------
+
+test('before the upgrade a registration is the one old transaction', async () => {
+  const { c, calls, chain, provider } = setup();
+  chain.legacy = true;
+  const data = [];
+  provider.call = async request => { data.push(request.data); return '0x'; };
+  await c.XidContract.write('register', ['alice', 'epix'], null, { registrationFee: c.liveFee });
+  assert.deepEqual(calls.sent.map(sent => [sent.fn, sent.args.length]), [['register', 2]]);
+  assert.equal(data[0].slice(0, 10), new ethers.Interface(['function register(string,string)']).getFunction('register').selector);
+  assert.equal(calls.quotes, 2, 'the fee checks still run');
+});
+
+test('before the upgrade a link carries no signature and asks the node nothing', async () => {
+  const { c, calls, chain } = setup();
+  chain.legacy = true;
+  await c.XidContract.write('linkIdentity', ['alice', 'epix', 'epix1identity', 'phone', '']);
+  assert.deepEqual(calls.commands, []);
+  assert.equal(calls.sent[0].args.length, 5);
+});
+
+test('before the upgrade the cost estimates the old registration', async () => {
+  const { chain, cost } = setup();
+  chain.legacy = true;
+  await cost.setQuote('alice', 'epix', UNIT);
+  assert.equal(cost.networkFee, 100000n * 1000000000n);
+});
+
+test('the chain is asked again after a while, and the upgraded answer is kept', async () => {
+  const { c, calls, chain } = setup();
+  chain.legacy = true;
+  assert.equal(await c.XidContract.commitsRequired(), false);
+  assert.equal(await c.XidContract.commitsRequired(), false);
+  assert.equal(calls.detections, 1, 'a recent answer is reused');
+  c.XidContract.legacyUntil = Date.now() - 1;
+  chain.legacy = false;
+  assert.equal(await c.XidContract.commitsRequired(), true);
+  chain.legacy = true;
+  assert.equal(await c.XidContract.commitsRequired(), true, 'an upgraded chain does not go back');
+  assert.equal(calls.detections, 2);
+});
+
+test('an unreachable chain is not taken for an old one', async () => {
+  const { c, calls, chain } = setup();
+  chain.legacy = 'down';
+  await assert.rejects(c.XidContract.write('register', ['alice', 'epix'], null, { registrationFee: c.liveFee }), /Failed to fetch/);
+  assert.equal(calls.sends, 0);
 });

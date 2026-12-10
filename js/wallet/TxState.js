@@ -1,6 +1,7 @@
 // One write's lifecycle, the way each page shows it: idle -> simulating ->
 // pending (wallet prompt) -> confirming (in flight) -> success | error. One
-// instance per button that sends a transaction.
+// instance per button that sends a transaction. A registration runs this
+// twice (`step` is {index, total}), waiting for a block in between.
 (function () {
   class TxState {
     constructor() {
@@ -13,6 +14,7 @@
       this.hash = null;
       this.cosmosHash = null;
       this.error = null;
+      this.step = null;
     }
 
     // Where "View transaction" goes: the Epix Explorer xite once the wrapping
@@ -46,9 +48,12 @@
     }
 
     get isPending() { return this.status === "simulating" || this.status === "pending"; }
+    get isWaiting() { return this.status === "waiting"; }
+    // "Step 1 of 2: " while a registration is under way, else "".
+    get stepPrefix() { return this.step && this.isBusy ? "Step " + this.step.index + " of " + this.step.total + ": " : ""; }
     get isConfirming() { return this.status === "confirming"; }
     get isSuccess() { return this.status === "success"; }
-    get isBusy() { return this.isPending || this.isConfirming; }
+    get isBusy() { return this.isPending || this.isWaiting || this.isConfirming; }
     get errorText() { return this.error ? TxErrors.extract(this.error) : null; }
     get friendlyErrorText() { return this.error ? TxErrors.friendly(this.error) : null; }
     get errorDetails() { return this.error ? TxErrors.extract(this.error) : null; }
@@ -61,10 +66,11 @@
       var generation = this.generation;
       this.status = "simulating";
       Page.render();
-      return XidContract.write(fn, args, function (status, hash) {
+      return XidContract.write(fn, args, function (status, hash, step) {
         if (generation !== self.generation) return;
         self.status = status;
         if (hash) self.hash = hash;
+        if (step) self.step = step;
         Page.render();
       }, options).then(function (receipt) {
         if (generation !== self.generation) return receipt;

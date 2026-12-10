@@ -28,6 +28,15 @@ Address: `epix1xauthduuyn63k6kj54jzgp4l8nnjlhrsyaku8c`
   the price changed. Amounts use integer base units for affordability checks.
   The wallet chooses the final network fee, and the chain's registration fee
   is not locked while a wallet approval is pending.
+- From EpixChain v0.7.6 a registration is two wallet approvals: `commitName`
+  with `sha256(name, 0x00, tld, 0x00, owner, secret)`, which hides the name,
+  then `register(name, tld, secret)` once the latest block is past the
+  commitment. The secret is kept in memory (and localStorage where allowed),
+  so a registration stopped after the first approval continues from the
+  second for about a day. The network-fee estimate covers both, with a
+  10 million gas allowance for the registration, which can only be estimated
+  after its commitment. Before the upgrade height the chain has no
+  `getNameCommit`, and the page sends the old one-transaction registration.
 
 ### Name management
 
@@ -92,6 +101,13 @@ of maquette elements, without inserting generated HTML.
   an address the name already lists still works. The limit is
   `XidContract.MAX_LINKED_IDENTITIES`, matching the chain's
   `MaxLinkedIdentitiesPerName`.
+- From EpixChain v0.7.6 linking needs the identity's signature over a
+  statement naming the chain, name, owner and identity. The page asks this
+  node for it with the `identityLinkProof` command, so an identity can only be
+  linked from the computer that holds it (an older node, or one without the
+  key, gets a plain message before the wallet opens). Re-linking an identity
+  that is active on the name, to change its label or commitment, sends no
+  signature and works from anywhere.
 - The content root is computed from the active identities
 - The node sends users here with `?linkIdentity=<address>&returnTo=/<xite>/`
   to link the identity it just minted. The page shows a three-step wizard
