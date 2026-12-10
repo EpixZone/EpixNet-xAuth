@@ -148,19 +148,18 @@
       if (this.resolving) return h("p.mid", { key: "loading", role: "status" }, "Checking " + this.name + ".epix...");
       if (this.error) return h("div.msg.msg-err.stack-sm", { key: "error", role: "alert" }, [h("p", this.error), h("button.btn.btn-secondary", { type: "button", onclick: this.lookup }, "Try again")]);
       if (this.owner === null) return null;
-      if (!this.isAvailable) return h("div.lookup-result.stack-sm", { key: "taken" }, [
-        h("div.row-between", [h("h2.result-title", this.name + ".epix"), h("span.pill.pill-accent", "Registered")]),
-        h("p.mid", "This name already has an owner. Try another name, or view its profile."),
-        h("a.btn.btn-secondary", { href: Page.nameUrl(Chain.DEFAULT_TLD, this.name), onclick: Page.handleLinkClick }, "View name details")
+      if (!this.isAvailable) return h("p.small.mid.registration-taken", { key: "taken" }, [
+        this.name + ".epix already has an owner. Try another name, or ",
+        h("a.text-link", { href: Page.nameUrl(Chain.DEFAULT_TLD, this.name), onclick: Page.handleLinkClick }, "view name details"),
+        "."
       ]);
-      return h("div.lookup-result.stack-sm", { key: "available" }, [
-        h("div.row-between", [h("h2.result-title", this.name + ".epix"), h("span.pill.pill-ok", "Available")])
-      ]);
+      // An available name is shown by the pill in the input.
+      return h("p.sr-only", { key: "available" }, this.name + ".epix is available");
     }
 
     render() {
       return h("div.stack.RegisterPage", { key: "register" }, [
-        h("div.page-head", [
+        h("div.page-head.registration-head", [
           h("h1", "Register a .epix name"),
           h("p", "A reusable name you own. Add a profile, link your EpixNet login identities, or point it to a website.")
         ]),

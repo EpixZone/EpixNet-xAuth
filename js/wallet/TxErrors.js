@@ -93,6 +93,12 @@
       if (objects.some(function (e) { return e.code === "ACTION_REJECTED" || e.code === 4001; })) {
         return "You cancelled the wallet request. Nothing was submitted.";
       }
+      // The wallet was closed, or locked when the app went to the background,
+      // before the request was approved. ethers reports that as "could not
+      // coalesce error" around the wallet's own message.
+      if (/request rejected|wallet (?:was )?(?:closed|locked)/i.test(allText(err, detail))) {
+        return "The wallet closed before you approved. Nothing was submitted.";
+      }
       var changed = objects.find(function (e) { return e.code === "REGISTRATION_FEE_CHANGED"; });
       if (changed) return "The registration price changed. Review the updated fee before confirming.";
       var low = objects.find(function (e) { return e.code === "REGISTRATION_BALANCE_LOW"; });

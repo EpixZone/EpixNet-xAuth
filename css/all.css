@@ -817,3 +817,83 @@ button.btn-primary:disabled:hover { background: var(--epix-accent) }
 #epixkit-modal [style*="f85149"] { color: var(--epix-ink-danger) !important }
 #epixkit-modal [style*="30363d"] { background: var(--epix-surface-3) !important }
 
+
+/* Registration, compact: the name with its availability, the price and the
+   button fit one phone screen; a progress bar follows the two approvals. */
+.registration-input { position: relative }
+.registration-name .registration-input .input { padding-right: 104px }
+.registration-pill { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); pointer-events: none; font-size: 12px; padding: 3px 10px }
+.registration-pill.pill-accent { animation: registration-pulse 1.2s ease-in-out infinite }
+.registration-taken { color: var(--epix-text-mid) }
+.registration-cost-title { margin-bottom: 0 }
+.registration-fees { gap: 8px }
+.registration-cost > .registration-fees { margin-top: 12px }
+.registration-fees > div:last-child { padding-top: 10px }
+.registration-fees-price dt { color: var(--epix-text); font-weight: 500 }
+.registration-fees .registration-fee { font-size: 17px; font-weight: 700; letter-spacing: -.01em }
+.registration-submit { font-size: 15px; font-weight: 600 }
+.registration-two-steps { margin-top: 2px; line-height: 1.55 }
+.registration-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: 13px }
+.registration-actions .btn-link, .registration-actions .text-link { min-height: 32px; display: inline-flex; align-items: center }
+.registration-actions .btn-primary { flex: 1 1 100%; min-height: 44px }
+.registration-help > summary { font-size: 13px }
+
+.registration-progress { display: grid; gap: 10px; padding: 14px 16px 12px; border: 1px solid var(--epix-border); border-radius: 12px; background: var(--epix-surface-2) }
+.registration-progress-track { position: relative; height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--epix-accent) 14%, var(--epix-surface)); overflow: hidden }
+.registration-progress-fill {
+	position: absolute; inset: 0 auto 0 0; border-radius: inherit;
+	background: linear-gradient(90deg, var(--epix-accent), color-mix(in srgb, var(--epix-accent) 70%, #34d4c9));
+	transition: width .6s cubic-bezier(.22, .8, .3, 1)
+}
+.registration-progress:not(.is-done):not(.is-failed) .registration-progress-fill::after {
+	content: ""; position: absolute; inset: 0; border-radius: inherit;
+	background: linear-gradient(90deg, transparent 0, rgba(255, 255, 255, .45) 50%, transparent 100%);
+	background-size: 60px 100%; background-repeat: no-repeat;
+	animation: registration-sheen 1.4s ease-in-out infinite
+}
+.registration-progress-tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--epix-surface-2) }
+.registration-progress.is-done .registration-progress-fill { background: var(--epix-success) }
+.registration-progress.is-failed .registration-progress-fill { background: var(--epix-danger) }
+.registration-progress-steps { display: flex; justify-content: space-between; gap: 6px; margin: 0; padding: 0; list-style: none }
+.registration-progress-steps li { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--epix-text-low); font-size: 12px; font-weight: 500 }
+.registration-progress-dot {
+	flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;
+	border: 1.5px solid var(--epix-border-strong); background: var(--epix-surface); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums
+}
+.registration-progress-dot svg { width: 12px; height: 12px }
+.registration-progress-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.registration-progress-steps li[data-state="done"] { color: var(--epix-text-mid) }
+.registration-progress-steps li[data-state="done"] .registration-progress-dot { border-color: var(--epix-accent); background: var(--epix-accent); color: var(--epix-on-accent) }
+.registration-progress.is-done li .registration-progress-dot { border-color: var(--epix-success); background: var(--epix-success) }
+.registration-progress-steps li[data-state="active"] { color: var(--epix-text) }
+.registration-progress-steps li[data-state="active"] .registration-progress-dot { border-color: var(--epix-accent); color: var(--epix-link); box-shadow: 0 0 0 4px var(--epix-accent-ring); animation: registration-pulse-ring 1.6s ease-in-out infinite }
+.registration-progress-steps li[data-state="failed"] { color: var(--epix-ink-danger) }
+.registration-progress-steps li[data-state="failed"] .registration-progress-dot { border-color: var(--epix-danger); color: var(--epix-ink-danger) }
+.registration-progress-text { margin: 0; color: var(--epix-text); font-size: 14px; font-weight: 600; line-height: 1.45 }
+.registration-progress.is-done .registration-progress-text { color: var(--epix-ink-success) }
+.registration-progress.is-failed .registration-progress-text { color: var(--epix-ink-danger) }
+
+@keyframes registration-sheen { 0% { background-position: -60px 0 } 100% { background-position: calc(100% + 60px) 0 } }
+@keyframes registration-pulse { 50% { opacity: .55 } }
+@keyframes registration-pulse-ring { 50% { box-shadow: 0 0 0 7px transparent } }
+
+@media (max-width: 720px) {
+ /* One phone screen: a short heading, no intro, and the cost list without
+    its own title. */
+ .registration-head h1 { font-size: 22px; letter-spacing: -.02em }
+ .registration-head p { display: none }
+ .RegisterPage .main, .RegisterPage { gap: 14px }
+ .registration-card.card { padding: 16px; border-radius: var(--radius-lg) }
+ .registration-grid { gap: 14px }
+ .registration-cost { padding-top: 14px }
+ .registration-cost-title { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0 }
+ .registration-cost > .registration-fees { margin-top: 0 }
+ .registration-name .field { margin-bottom: 4px }
+ .registration-progress-label { font-size: 11px }
+}
+@media (max-width: 720px) {
+ .main:has(> .RegisterPage), .main:has(.RegisterPage) { padding-top: 16px }
+ .registration-name.stack-sm > * + * { margin-top: 6px }
+ .registration-status:has(> .sr-only:only-child) { margin-top: 0 !important }
+}
+.registration-actions .btn-link { flex: none; min-height: 32px; font-size: 13px }
