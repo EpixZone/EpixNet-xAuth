@@ -67,6 +67,16 @@
     }],
     [/linked identity not found/i, function () {
       return "This identity is no longer on this name. It may have been removed already.";
+    }],
+    [/invalid identity link proof/i, function () {
+      return "The chain did not accept the identity's signature for this link. Refresh and try again from the computer that holds the identity.";
+    }],
+    // Registration commitments (two-step registration).
+    [/registration commitment is too new/i, function () {
+      return "The name reservation needs one more block. Try again in a few seconds.";
+    }],
+    [/registration commitment has expired|registration commitment not found/i, function () {
+      return "The name reservation is no longer valid. Register again to make a new one.";
     }]
   ];
 

@@ -88,7 +88,8 @@
       var balance = !connected ? "Connect to check" : !rightChain ? "Switch to check" : cost.balanceLoading ? "Checking..." : cost.balance === null ? "Unavailable" : Format.amount(cost.balance) + "\u00a0EPIX";
       var notice = this.notice(options);
       var nameState = options.success ? "registered" : options.invalid ? "invalid" : options.resolving ? "checking" : options.available ? "available" : options.taken ? "taken" : "neutral";
-      var label = tx.status === "simulating" ? "Checking transaction..." : tx.isPending ? "Confirm in your wallet..." : tx.isConfirming ? "Waiting for confirmation..." : "Register " + (options.name ? options.name + "." + options.tld : "name");
+      var label = tx.status === "simulating" ? "Checking transaction..." : tx.isPending ? "Confirm in your wallet..." : tx.isWaiting ? "Waiting for the next block..." : tx.isConfirming ? "Waiting for confirmation..." : "Register " + (options.name ? options.name + "." + options.tld : "name");
+      if (tx.isBusy) label = tx.stepPrefix + label;
       return h("div.registration-card." + (options.embedded ? "subcard" : "card"), { key: id + "-card" }, [
         options.embedded ? h("h3.registration-intro", "Register a new name") : null,
         h("div.registration-grid", [
@@ -117,12 +118,13 @@
               h("div", [h("dt", "One-time registration"), h("dd.registration-fee", { "data-name": options.name || "" }, fee)]),
               // After a confirmed registration the name is taken, so a new fee
               // estimate for it would only read "unavailable".
-              !options.success ? h("div", { key: "network" }, [h("dt", "Network fee"), h("dd", network)]) : null,
+              !options.success ? h("div", { key: "network" }, [h("dt", "Network fee (2 transactions)"), h("dd", network)]) : null,
               !options.success && cost.total !== null ? h("div", { key: "total" }, [h("dt", "Estimated total"), h("dd", "≈ " + Format.amount(cost.total) + "\u00a0EPIX")]) : null,
               h("div", { key: "balance" }, [h("dt", "Balance on Epix"), h("dd", balance)])
             ]),
             notice ? h("div.registration-notice.msg.msg-warn.stack-sm", { key: "notice" }, [h("strong", notice[0]), h("p.small", notice[1])]) : null,
             !connected ? h("button.btn.btn-primary.btn-block", { key: "connect", type: "button", onclick: Wallet.handleConnectClick, disabled: Wallet.connecting }, Wallet.connecting ? "Connecting..." : "Connect wallet") : !rightChain ? h("button.btn.btn-primary.btn-block", { key: "switch", type: "button", onclick: Wallet.handleSwitchClick }, "Switch wallet to Epix") : !options.success ? h("button.btn.btn-primary.btn-block", { key: "register", type: "button", onclick: options.onRegister, disabled: !options.canRegister }, label) : null,
+            connected && rightChain && !options.success ? h("p.small.mid", { key: "two-steps" }, "Your wallet asks twice. The first approval reserves the name without showing it, so nobody can register it before you; the second registers it a few seconds later.") : null,
             Wallet.connectError ? h("p.text-err.small", { key: "connect-error", role: "alert" }, Wallet.connectError) : null,
             h("div.registration-actions.row-gap", [
               h("button.btn", { type: "button", classes: { "btn-primary": cost.insufficient, "btn-secondary": !cost.insufficient }, onclick: this.toggleFunding, "aria-expanded": this.fundingOpen ? "true" : "false", "aria-controls": id + "-funding" }, this.fundingOpen ? "Close funding help" : "How to get EPIX"),
@@ -135,7 +137,7 @@
             h("details.registration-help", [
               h("summary", "Wallet and fee details"),
               h("div.stack-sm", [
-                h("p.small.mid", "The registration fee is fetched from the chain as the name changes and checked again before approval. It is burned and charged directly to your account. Network fees vary."),
+                h("p.small.mid", "The registration fee is fetched from the chain as the name changes and checked again before approval. It is burned and charged directly to your account. Network fees vary; the estimate covers both transactions and allows generously for the second, which is only estimated exactly after the first. If you stop after the first approval, registering the same name again within about a day continues from the second."),
                 Wallet.renderHelp()
               ])
             ])
