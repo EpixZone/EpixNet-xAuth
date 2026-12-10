@@ -85,11 +85,12 @@
     }
 
     // Where a registration is, as a few stages for the progress bar. The
-    // two-transaction flow (EpixChain v0.7.6 on) reports `tx.step`; a chain
+    // two-transaction flow (EpixChain v0.7.6 on) reports `tx.step` (the middle
+    // stage is the wait for the block after the reservation); a chain
     // without commitments sends one transaction and has no step.
     static progress(tx, success) {
       var two = !!(tx.step && tx.step.total === 2);
-      var labels = two ? ["Reserve", "Next block", "Register"] : ["Approve", "Confirm"];
+      var labels = two ? ["Reserve", "Confirm", "Register"] : ["Approve", "Confirm"];
       if (success) return { labels: labels, done: labels.length, active: -1, text: "Registered", failed: false };
       var index = tx.step ? tx.step.index : 1;
       var active, text;
@@ -101,7 +102,7 @@
         text = tx.status === "simulating" ? "Checking the price and your balance..." : tx.isPending ? "Approve the reservation in your wallet" : "Reserving the name...";
       } else if (tx.isWaiting) {
         active = 1;
-        text = "Reserved. Waiting for the next block...";
+        text = "Reserved. Confirming, this takes a few seconds...";
       } else {
         active = 2;
         text = tx.status === "simulating" ? "Checking the registration..." : tx.isPending ? "Approve the registration in your wallet" : "Registering...";
@@ -160,7 +161,7 @@
       var notice = this.notice(options);
       var nameState = options.success ? "registered" : options.invalid ? "invalid" : options.resolving ? "checking" : options.available ? "available" : options.taken ? "taken" : "neutral";
       var pill = { registered: ["Yours", "pill-ok"], invalid: ["Not valid", "pill-bad"], checking: ["Checking", "pill-accent"], available: ["Available", "pill-ok"], taken: ["Taken", "pill-bad"] }[nameState];
-      var label = tx.status === "simulating" ? "Checking transaction..." : tx.isPending ? "Confirm in your wallet..." : tx.isWaiting ? "Waiting for the next block..." : tx.isConfirming ? "Waiting for confirmation..." : "Register " + (options.name ? options.name + "." + options.tld : "name");
+      var label = tx.status === "simulating" ? "Checking transaction..." : tx.isPending ? "Confirm in your wallet..." : tx.isWaiting ? "Confirming..." : tx.isConfirming ? "Waiting for confirmation..." : "Register " + (options.name ? options.name + "." + options.tld : "name");
       if (tx.isBusy) label = tx.stepPrefix + label;
       var progress = this.renderProgress(tx, options.success);
       var action = !connected ? h("button.btn.btn-primary.btn-block", { key: "connect", type: "button", onclick: Wallet.handleConnectClick, disabled: Wallet.connecting }, Wallet.connecting ? "Connecting..." : "Connect wallet")

@@ -23,17 +23,17 @@ const tx = (status, index, total = 2) => ({
   get isBusy() { return this.isPending || this.isWaiting || this.isConfirming; }
 });
 
-test('a two-step registration moves through reserve, next block and register', () => {
+test('a two-step registration moves through reserve, confirm and register', () => {
   const steps = [
     [tx('pending', 1), 0, /Approve the reservation/],
     [tx('confirming', 1), 0, /Reserving/],
-    [tx('waiting', 2), 1, /Waiting for the next block/],
+    [tx('waiting', 2), 1, /Confirming/],
     [tx('pending', 2), 2, /Approve the registration/],
     [tx('confirming', 2), 2, /Registering/]
   ];
   for (const [state, active, text] of steps) {
     const p = c.RegistrationCard.progress(state, false);
-    assert.deepEqual([...p.labels], ['Reserve', 'Next block', 'Register']);
+    assert.deepEqual([...p.labels], ['Reserve', 'Confirm', 'Register']);
     assert.equal(p.active, active, state.status + ' ' + state.step.index);
     assert.match(p.text, text);
   }
