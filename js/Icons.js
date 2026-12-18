@@ -14,6 +14,18 @@
     plus: function () { return svg("0 0 16 16", {}, [h("path", { d: "M8 3v10M3 8h10" })]); },
     search: function () { return svg("0 0 16 16", {}, [h("circle", { cx: "7", cy: "7", r: "4" }), h("path", { d: "M10 10l3 3" })]); },
     user: function () { return svg("0 0 16 16", {}, [h("circle", { cx: "8", cy: "5.5", r: "2.5" }), h("path", { d: "M3 14c0-2.8 2.2-5 5-5s5 2.2 5 5" })]); },
+    link: function () {
+      return svg("0 0 16 16", {}, [
+        h("path", { d: "M6 10l4-4M6 6l3-3a2.83 2.83 0 0 1 4 4l-2 2M10 10l-3 3a2.83 2.83 0 0 1-4-4l2-2" })
+      ]);
+    },
+    globe: function () {
+      return svg("0 0 16 16", {}, [
+        h("circle", { cx: "8", cy: "8", r: "6.5" }),
+        h("ellipse", { cx: "8", cy: "8", rx: "2.7", ry: "6.5" }),
+        h("path", { d: "M1.5 8h13" })
+      ]);
+    },
     tag: function () {
       return svg("0 0 16 16", {}, [
         h("path", { d: "M2 2h5.5l6.5 6.5-5.5 5.5L2 7.5V2z" }),

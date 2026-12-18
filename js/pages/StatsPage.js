@@ -1,6 +1,7 @@
 // Current chain counters. These totals do not provide a historical time series.
 (function () {
   var XID_MODULE_BECH32 = "epix1gs90m79353yufdyqrl93yklqgcg0s6cfdcjv7h";
+  var PAGE_SIZE = 10;
 
   function counter(value) {
     if (typeof value === "number" && !Number.isSafeInteger(value)) throw new Error("Invalid statistics response");
@@ -37,28 +38,40 @@
       this.loading = false;
       this.error = "";
       this.refreshedAt = null;
-      this.recentXids = null;
-      this.recentLoading = false;
-      this.recentError = "";
-      this.recentRefreshedAt = null;
+      this.updates = null;
+      this.updatesLoading = false;
+      this.updatesError = "";
+      this.names = null;
+      this.page = 0;
+      this.sort = "block";
+      this.descending = true;
+      this.namesRequest = null;
+      this.namesError = "";
       this.active = false;
-      this.recentRefreshTimer = null;
-      this.recentRefreshQueued = false;
+      this.updateRefreshTimer = null;
+      this.updateRefreshQueued = false;
       this.handleRefresh = this.handleRefresh.bind(this);
-      this.fetchRecentXids = this.fetchRecentXids.bind(this);
+      this.fetchUpdates = this.fetchUpdates.bind(this);
+      this.previous = this.previous.bind(this);
+      this.next = this.next.bind(this);
+      this.handleSort = this.handleSort.bind(this);
+      this.fetchNames = this.fetchNames.bind(this);
     }
 
     enter() {
       this.active = true;
-      this.recentRefreshQueued = this.recentLoading;
-      this.handleRefresh();
+      this.updateRefreshQueued = this.updatesLoading;
+      this.fetchStats(!!this.names);
+      this.fetchUpdates();
+      if (!this.names) this.fetchNames();
     }
 
     leave() {
       this.active = false;
-      clearTimeout(this.recentRefreshTimer);
-      this.recentRefreshTimer = null;
-      this.recentRefreshQueued = false;
+      this.namesRequest = null;
+      clearTimeout(this.updateRefreshTimer);
+      this.updateRefreshTimer = null;
+      this.updateRefreshQueued = false;
     }
 
     onSiteInfo(info) {
@@ -66,51 +79,119 @@
       if (!Array.isArray(event)) return;
       if (event[0] === "updated" || (event[0] === "file_done" && typeof event[1] === "string" &&
           /^data\/users\/[^/]+\/(?:content|data(?:-[0-9a-z]+)?)\.json$/.test(event[1]))) {
-        this.scheduleRecentRefresh();
+        this.scheduleUpdateRefresh();
       }
     }
 
-    onReconnect() { this.scheduleRecentRefresh(); }
+    onReconnect() { this.scheduleUpdateRefresh(); }
 
-    scheduleRecentRefresh() {
+    scheduleUpdateRefresh() {
       if (!this.active || !Page.isEmbedded) return;
       // A publication arrives as several files. Coalesce that burst, and
       // retain a follow-up when new data arrives during an in-flight query.
-      if (this.recentLoading) { this.recentRefreshQueued = true; return; }
-      if (this.recentRefreshTimer !== null) return;
+      if (this.updatesLoading) { this.updateRefreshQueued = true; return; }
+      if (this.updateRefreshTimer !== null) return;
       var self = this;
-      this.recentRefreshTimer = setTimeout(function () {
-        self.recentRefreshTimer = null;
-        self.fetchRecentXids();
+      this.updateRefreshTimer = setTimeout(function () {
+        self.updateRefreshTimer = null;
+        self.fetchUpdates();
       }, 250);
     }
 
-    handleRefresh() { this.fetchStats(); this.fetchRecentXids(); return false; }
+    handleRefresh() {
+      this.fetchStats();
+      this.fetchUpdates();
+      this.fetchNames();
+      return false;
+    }
 
-    async fetchRecentXids() {
-      if (!Page.isEmbedded || this.recentLoading) return;
-      clearTimeout(this.recentRefreshTimer);
-      this.recentRefreshTimer = null;
-      this.recentRefreshQueued = false;
-      this.recentLoading = true;
-      this.recentError = "";
+    previous() {
+      if (this.page > 0) this.page--;
+      Page.render();
+    }
+
+    next() {
+      if (this.names && (this.page + 1) * PAGE_SIZE < this.names.length) this.page++;
+      Page.render();
+    }
+
+    handleSort(e) {
+      var column = e.currentTarget.getAttribute("data-sort");
+      this.descending = column === this.sort ? !this.descending : column !== "name";
+      this.sort = column;
+      this.page = 0;
+      this.orderNames();
+      Page.render();
+    }
+
+    orderNames() {
+      if (!this.names) return;
+      var column = this.sort, dates = this.updates;
+      var direction = this.descending ? -1 : 1;
+      this.names.sort(function (a, b) {
+        var left = column === "updated" ? dates.get(a.name) : a[column];
+        var right = column === "updated" ? dates.get(b.name) : b[column];
+        // Keep missing values last in either direction. Break ties by label,
+        // independent of the previous sort and the order pages arrived in.
+        if (left == null && right != null) return 1;
+        if (right == null && left != null) return -1;
+        if (left !== right) return left < right ? -direction : direction;
+        return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+      });
+    }
+
+    async fetchNames() {
+      if (this.namesRequest) return;
+      // Chain pages are alphabetical. Finish the cursor walk before showing
+      // the newest registrations and keep the last good list during refresh.
+      var request = new XidDirectory();
+      this.namesRequest = request;
+      this.namesError = "";
       Page.render();
       try {
-        this.recentXids = (await XidDirectory.latest(5)).slice(0, 5);
-        this.recentRefreshedAt = new Date();
+        while (!request.complete) {
+          await request.loadNext();
+          if (this.namesRequest !== request) return;
+          if (!request.complete) Page.render();
+        }
+        this.names = request.names;
+        this.orderNames();
+        this.page = Math.max(0, Math.min(this.page, Math.ceil(this.names.length / PAGE_SIZE) - 1));
       } catch (e) {
-        this.recentError = "Could not load recent xIDs. " + (this.recentXids ? "The last successful list is still shown below." : "Please try again.");
+        if (this.namesRequest !== request) return;
+        this.namesError = "Could not load registered names. " + (this.names ? "The last successful list is still shown." : "Please try again.");
       } finally {
-        this.recentLoading = false;
-        Page.render();
-        if (this.recentRefreshQueued) {
-          this.recentRefreshQueued = false;
-          this.scheduleRecentRefresh();
+        if (this.namesRequest === request) {
+          this.namesRequest = null;
+          Page.render();
         }
       }
     }
 
-    async fetchStats() {
+    async fetchUpdates() {
+      if (!Page.isEmbedded || this.updatesLoading) return;
+      clearTimeout(this.updateRefreshTimer);
+      this.updateRefreshTimer = null;
+      this.updateRefreshQueued = false;
+      this.updatesLoading = true;
+      this.updatesError = "";
+      Page.render();
+      try {
+        this.updates = await XidDirectory.updates();
+        if (this.sort === "updated") this.orderNames();
+      } catch (e) {
+        this.updatesError = "Could not load update dates." + (this.updates ? " Previous dates are still shown." : "");
+      } finally {
+        this.updatesLoading = false;
+        Page.render();
+        if (this.updateRefreshQueued) {
+          this.updateRefreshQueued = false;
+          this.scheduleUpdateRefresh();
+        }
+      }
+    }
+
+    async fetchStats(checkRegistrations) {
       if (this.loading) return;
       this.loading = true;
       this.error = "";
@@ -119,6 +200,10 @@
         var res = await Rest.stats();
         if (!res.ok) throw new Error("The chain could not return statistics. Please try again.");
         var next = summarize(res.data);
+        // Reuse the list on return unless the .epix count changed. Manual
+        // refresh already requests the records, even if the count is unchanged.
+        var epix = next.tlds.find(function (entry) { return entry.tld === Chain.DEFAULT_TLD; });
+        if (checkRegistrations && this.active && this.names && epix && epix.names !== BigInt(this.names.length)) this.fetchNames();
         this.stats = next;
         this.refreshedAt = new Date();
       } catch (e) {
@@ -197,37 +282,98 @@
       ]);
     }
 
-    renderRecentXids() {
-      var entries = this.recentXids;
-      return h("section.card-flush.recent-xids", { "aria-labelledby": "recent-xids-heading", "aria-busy": this.recentLoading ? "true" : "false" }, [
-        h("div.recent-head", [
-          h("h2", { id: "recent-xids-heading" }, "Latest xIDs"),
-          h("p.dim.small", "Up to five xIDs from locally available user data, ordered by its latest update. These dates reflect data changes, not chain registrations.")
+    sortHeading(label, column) {
+      var direction = column !== this.sort ? "none" : this.descending ? "descending" : "ascending";
+      var disabled = column === "updated" && (!this.updates || !this.updates.size);
+      return h("th", { scope: "col", "aria-sort": direction }, [
+        h("button.xid-sort", { type: "button", onclick: this.handleSort, "data-sort": column, disabled: disabled }, [
+          label, disabled ? null : h("span", { "aria-hidden": "true" }, direction === "none" ? "↕" : this.descending ? "↓" : "↑")
         ])
-      ].concat(!Page.isEmbedded ? [h("p.recent-meta", { key: "standalone" }, "Open this xite in EpixNet to see recent xIDs.")] : [
-        this.recentLoading ? h("p.recent-meta", { key: "loading", role: "status" }, entries ? "Refreshing xIDs..." : "Loading xIDs...") : null,
-        this.recentError ? h("div.msg.msg-err.recent-meta", { key: "error", role: "alert" }, [
-          h("p", this.recentError), h("button.btn.btn-sm", { type: "button", onclick: this.fetchRecentXids, disabled: this.recentLoading }, "Retry xIDs")
-        ]) : null,
-        entries && entries.length ? h("table.table.table-collapse.recent-table", { "aria-label": "Latest xIDs from user data" }, [
-          h("thead", [h("tr", [h("th", { scope: "col" }, "Name"), h("th", { scope: "col" }, "Last updated")])]),
-          h("tbody", entries.map(function (entry) {
-            var fullName = entry.name + "." + entry.tld;
-            return h("tr", { key: fullName }, [
-              h("th", { scope: "row", "data-label": "Name" }, [h("a.text-link", { href: Page.nameUrl(entry.tld, entry.name), onclick: Page.handleLinkClick }, fullName)]),
-              h("td", { "data-label": "Last updated" }, [h("time", { datetime: entry.timestamp, title: entry.timestamp }, new Date(entry.timestamp).toLocaleString())])
+      ]);
+    }
+
+    renderIcons(entry) {
+      if (!entry.profile && !entry.identities && !entry.xite) return null;
+      var count = entry.identities;
+      function icon(glyph, label, number) {
+        return h("span.xid-icon", { key: label, role: "img", "aria-label": label, title: label }, [
+          glyph, number > 1 ? String(number) : null
+        ]);
+      }
+      return h("span.xid-icons", [
+        entry.profile ? icon(Icons.user(), "Profile") : null,
+        count ? icon(Icons.link(), count + " active linked " + (count === 1 ? "identity" : "identities"), count) : null,
+        entry.xite ? icon(Icons.globe(), "Xite address") : null
+      ]);
+    }
+
+    renderNames() {
+      var self = this;
+      var start = this.page * PAGE_SIZE;
+      var rows = this.names.slice(start, start + PAGE_SIZE);
+      var pages = Math.ceil(this.names.length / PAGE_SIZE);
+      return h("div", { key: "results" }, [
+        h("table.table.xid-table", { "aria-labelledby": "registered-xids-heading" }, [
+          h("thead", [h("tr", [
+            this.sortHeading("Name", "name"),
+            this.sortHeading("Registered", "block"),
+            this.sortHeading("Last updated", "updated")
+          ])]),
+          h("tbody", rows.map(function (entry) {
+            var modified = self.updates && self.updates.get(entry.name);
+            var date = modified && new Date(modified * 1000);
+            return h("tr", { key: entry.name }, [
+              h("th", { scope: "row" }, [h("div.xid-name", [
+                h("a.text-link", { href: Page.nameUrl(Chain.DEFAULT_TLD, entry.name), onclick: Page.handleLinkClick }, entry.name + "." + Chain.DEFAULT_TLD),
+                self.renderIcons(entry)
+              ])]),
+              h("td", entry.block == null ? "" : "Block " + Format.block(entry.block)),
+              h("td", [date ? h("time", { datetime: date.toISOString(), title: date.toISOString() }, date.toLocaleString()) : null])
             ]);
           }))
-        ]) : entries && !this.recentLoading && !this.recentError ? h("p.recent-meta", { key: "empty" }, "No xIDs are available in the local user data yet.") : null,
-        this.recentRefreshedAt ? h("p.recent-meta", { key: "updated" }, [
-          "Last successful refresh: ", h("time", { datetime: this.recentRefreshedAt.toISOString() }, this.recentRefreshedAt.toLocaleString()), ". Dates are shown in your local time."
+        ]),
+        pages > 1 ? h("nav.row-between.pad-sm.xid-pages", { "aria-label": "Registered names" }, [
+          h("button.btn.btn-sm", { type: "button", onclick: this.previous, disabled: this.page === 0 }, "Previous"),
+          h("span.mid", { role: "status" }, "Page " + (this.page + 1) + " of " + Format.integer(pages)),
+          h("button.btn.btn-sm", { type: "button", onclick: this.next, disabled: this.page + 1 >= pages }, "Next")
         ]) : null
-      ]));
+      ]);
+    }
+
+    renderDirectory() {
+      var request = this.namesRequest;
+      return h("section.card-flush.registered-xids", {
+        "aria-labelledby": "registered-xids-heading", "aria-busy": request || this.updatesLoading ? "true" : "false"
+      }, [
+        h("div.xid-head", [
+          h("h2", { id: "registered-xids-heading" }, "Registered .epix names"),
+          h("p.mid.small", Page.isEmbedded
+            ? "Registration blocks come from EpixChain. Update times come from xID data on this node."
+            : "Registration blocks come from EpixChain. Open xID in EpixNet to see local update dates."),
+          h("div.xid-legend", [
+            h("span", [Icons.user(), "Profile"]),
+            h("span", [Icons.link(), "Linked identity"]),
+            h("span", [Icons.globe(), "Xite address"])
+          ])
+        ]),
+        request ? h("p.xid-meta", { key: "loading", role: "status" }, [
+          this.names ? "Refreshing registered names…" : "Loading registered names…",
+          request.names.length ? " " + Format.integer(request.names.length) + " loaded" : null
+        ]) : null,
+        this.namesError ? h("div.msg.msg-err.row-between.xid-meta", { key: "names-error", role: "alert" }, [
+          h("p", this.namesError), h("button.btn.btn-sm", { type: "button", onclick: this.fetchNames }, "Retry names")
+        ]) : null,
+        this.updatesError ? h("div.msg.msg-err.row-between.xid-meta", { key: "dates-error", role: "alert" }, [
+          h("p", this.updatesError), h("button.btn.btn-sm", { type: "button", onclick: this.fetchUpdates }, "Retry dates")
+        ]) : null,
+        this.names && this.names.length ? this.renderNames() : this.names && !request && !this.namesError
+          ? h("p.xid-meta", { key: "empty" }, "No .epix names registered yet.") : null
+      ]);
     }
 
     render() {
       var s = this.stats;
-      var refreshing = this.loading || this.recentLoading;
+      var refreshing = this.loading || this.updatesLoading || !!this.namesRequest;
       var status = this.loading ? (s ? "Refreshing chain statistics…" : "Loading chain statistics…") : this.refreshedAt ? "Last successful refresh: " : "Statistics have not loaded yet.";
       return h("div.stack.StatsPage", { key: "stats", "aria-busy": refreshing ? "true" : "false" }, [
         h("div.stats-head", [
@@ -245,7 +391,7 @@
           h("p.mid", "Totals will update after the first name is registered. Refresh to check for new registrations."),
           h("a.text-link", { href: "?Prices", onclick: Page.handleLinkClick }, "Explore registration prices")
         ]) : null,
-        this.renderRecentXids(),
+        this.renderDirectory(),
         s ? this.renderDistribution() : null,
         s ? h("p.dim.small", "Totals come from the chain's registration counters. Fees burned exclude network gas fees. The average is the lifetime total divided by registered names, rounded to four decimal places.") : null
       ]);

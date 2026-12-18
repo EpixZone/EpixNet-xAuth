@@ -112,6 +112,13 @@
       return this.get("/xid/v1/stats");
     },
 
+    // One page of registrations, profiles, DNS records and linked identities.
+    snapshot: function (key) {
+      var query = "?pagination.limit=10";
+      if (key) query += "&pagination.key=" + encodeURIComponent(key);
+      return this.get("/xid/v1/state_snapshot" + query);
+    },
+
     // The Cosmos transaction wrapping an EVM transaction, by its `0x` hash, or
     // null when the chain has not indexed it (yet). The EVM module emits the
     // `ethereum_tx.ethereumTxHash` event; the tx service searches it.

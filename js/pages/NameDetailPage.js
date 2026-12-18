@@ -1069,13 +1069,19 @@
       return false;
     }
 
+    renderBackLink(owner) {
+      var href = this.fromStats ? "?Stats" : owner ? "?MyNames" : "?Search";
+      var label = this.fromStats ? "Stats" : owner ? "My Names" : "Search";
+      return h("a.back-link", { href: href, onclick: Page.handleLinkClick }, "← Back to " + label);
+    }
+
     render() {
       if (this.resolveLoading && this.owner === null) {
         return h("p.mid", { key: "name-loading", style: "padding:32px 0" }, "Loading...");
       }
       if (this.resolveError || this.owner === XidContract.ZERO) {
         return h("div.stack", { key: "name-unavailable" }, [
-          h("a.back-link", { href: "?Search", onclick: Page.handleLinkClick }, "← Back to Search"),
+          this.renderBackLink(false),
           h("h1.break", this.name + "." + this.tld),
           this.resolveError
             ? h("div.card.stack-sm", [h("p.text-err", { role: "alert" }, this.resolveError), h("button.btn", { type: "button", onclick: this.handleRetry }, "Try again")])
@@ -1085,7 +1091,7 @@
       var owner = this.isOwner(), primary = this.isPrimary(), tx = this.primaryTx;
       return h("div.stack.NameDetailPage", { key: "name-" + this.tld + "-" + this.name }, [
         h("div", [
-          h("a.back-link", { href: owner ? "?MyNames" : "?Search", onclick: Page.handleLinkClick }, owner ? "← Back to My Names" : "← Back to Search"),
+          this.renderBackLink(owner),
           h("div.row-between", [h("h1.break", { style: "font-size:24px" }, [this.name, h("span.dim", "." + this.tld)]), h("button.btn.btn-sm", { type: "button", onclick: this.handleRetry }, "Refresh")]),
           this.owner ? h("p.mid", { style: "margin-top:4px" }, [
             "Owner: ", h("span.mono", { style: "color:var(--epix-text)" }, Text.truncateAddress(this.owner)),
