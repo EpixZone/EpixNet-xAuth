@@ -125,11 +125,19 @@ of maquette elements, without inserting generated HTML.
   TLDs, with a per-TLD distribution and last successful refresh time
 - Refresh failures preserve the last successful snapshot. Totals come from the
   chain's counters, with a link to the xID module account's burn transactions.
-- Latest xIDs shows up to five names from locally available user data, sorted by
-  the signed user manifest's last update time. This includes new and regenerated
-  identity bundles. Open the xite in EpixNet to load this list; it refreshes when
-  user data arrives and after reconnecting. These are data publication dates,
-  so the list does not depend on RPC transaction history.
+- Stats lists every registered `.epix` name, ten per page. The highest
+  registration block comes first. Select Name, Registered or Last updated
+  to sort the full list. Select the same heading again to reverse the order.
+- Icons show a profile, an active linked identity or a xite address. A number
+  beside the link icon counts multiple active identities. Select a name for
+  its details. Back to Stats keeps the page and sort order.
+- EpixChain returns names alphabetically. Stats follows the pagination cursor
+  from `/xid/v1/state_snapshot` before sorting. Paging and sorting reuse the
+  results. Refresh data reads the chain again.
+- Last updated comes from the name's signed user manifest on the local
+  EpixNet node. Publishing or regenerating an identity bundle can change it.
+  Dates refresh when user data arrives or the node reconnects. Missing dates
+  stay blank and sort last in both directions.
 
 ## Wallets
 

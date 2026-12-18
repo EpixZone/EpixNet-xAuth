@@ -106,6 +106,7 @@
           case "MyNames": this.content = this.pages.my_names; this.pages.my_names.enter(); break;
           case "Name":
             this.content = this.pages.name_detail;
+            this.content.fromStats = previous === this.pages.stats;
             this.pages.name_detail.enter(
               urls[1] || Chain.DEFAULT_TLD,
               urls[2] || "",
