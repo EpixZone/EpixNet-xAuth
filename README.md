@@ -101,6 +101,10 @@ of maquette elements, without inserting generated HTML.
   an address the name already lists still works. The limit is
   `XidContract.MAX_LINKED_IDENTITIES`, matching the chain's
   `MaxLinkedIdentitiesPerName`.
+- Each name has a shared 512 KiB limit for channel key bundles and the
+  signed user manifest. That leaves an average of 16 KiB for each of the
+  chain's 32 identity records. Files left by removed devices still count.
+  The same limit applies to new clones. Profile and DNS limits are unchanged.
 - From EpixChain v0.7.6 linking needs the identity's signature over a
   statement naming the chain, name, owner and identity. The page asks this
   node for it with the `identityLinkProof` command, so an identity can only be
@@ -218,6 +222,11 @@ The live-read cases compare displayed fees with independent current-chain
 queries at several name lengths. The remaining cases simulate wallet states,
 transactions, and node confirmation in an isolated browser. They never sign,
 broadcast, spend EPIX, or write a real identity certificate.
+
+When the bundle quota changes, update both `data/users/content.json` and
+`data-default/users/content-default.json`. Before publishing, the owner must
+re-sign the user directory include and the root manifest that lists the clone
+template. Nodes enforce the new quota once they receive the signed update.
 
 Signing needs the owner key, which is not in this repository:
 

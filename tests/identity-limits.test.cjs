@@ -81,6 +81,20 @@ test('the record limit and the label and address limits live in one place', () =
   }
 });
 
+test('the hub and new clones allow 16 KiB per identity on average for signed bundles', () => {
+  const { c } = namePage();
+  const maxSize = c.XidContract.MAX_LINKED_IDENTITIES * 16 * 1024;
+  for (const file of ['data/users/content.json', 'data-default/users/content-default.json']) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
+    const rules = manifest.user_contents;
+    assert.deepEqual(rules.cert_signers, { 'xid.epix': ['chain'] }, file);
+    assert.deepEqual(rules.permissions, {}, file);
+    assert.deepEqual(rules.permission_rules, {
+      '.*': { files_allowed: 'data\\.json|data-[0-9a-z]+\\.json', max_size: maxSize }
+    }, file);
+  }
+});
+
 test('the owner sees how many identity records the name holds', () => {
   const { c, page, linked, fill } = namePage();
   fill(3, 1);
