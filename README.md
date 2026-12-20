@@ -4,10 +4,11 @@ Decentralized identity and naming for EpixChain, served as an EpixNet xite.
 Register human-readable names, manage profiles, configure DNS records and link
 EpixNet identity addresses to a name, all on-chain.
 
-This xite is also the channel hub: every linked identity publishes its channel
-key bundle under `data/users/<name>.epix/` here, and the anonymous message pool
-lives under `pool/`. Clients such as Epix Mail read from and write to the pool
-through the node. See `docs/channels.md` in the EpixNet repository.
+This xite is the shared directory for private channels. Each linked identity
+with channels enabled publishes its public key bundle under
+`data/users/<name>.epix/`. The same bundle serves all apps. Each channel
+xite hosts its own anonymous message pool. See
+[Private channels for Xites](https://github.com/EpixZone/EpixNet/blob/main/docs/channels.md).
 
 Address: `epix1xauthduuyn63k6kj54jzgp4l8nnjlhrsyaku8c`
 
@@ -105,6 +106,11 @@ of maquette elements, without inserting generated HTML.
   signed user manifest. That leaves an average of 16 KiB for each of the
   chain's 32 identity records. Files left by removed devices still count.
   The same limit applies to new clones. Profile and DNS limits are unchanged.
+- Storage grows with published files. The quota reserves no space. In a
+  [v6 publication test](https://github.com/EpixZone/EpixNet-xAuth/pull/27),
+  a single device used 10,176 bytes including its manifest. At that size,
+  a full copy for one million single-device names would contain about
+  10.2 GB across two million files, before filesystem and index overhead.
 - From EpixChain v0.7.6 linking needs the identity's signature over a
   statement naming the chain, name, owner and identity. The page asks this
   node for it with the `identityLinkProof` command, so an identity can only be
@@ -155,7 +161,7 @@ node first, so a revert reason is shown without the wallet ever opening.
 
 ```
 index.html            page shell, script order
-content.json          xite manifest (also the hub's pool descriptor and include)
+content.json          xite manifest, distribution rules and directory include
 css/all.css           stylesheet on the Epix UI kit tokens (indigo accent)
 img/                  logo and favicon
 js/lib/               vendored libraries: maquette, epixframe, epixkit, ethers v6
@@ -233,10 +239,6 @@ Signing needs the owner key, which is not in this repository:
 ```
 epix-server siteSign epix1xauthduuyn63k6kj54jzgp4l8nnjlhrsyaku8c <OWNER_PRIVATEKEY> --full
 ```
-
-`content.json` carries the hub fields (`pool.channels`, `includes`,
-`distribution`), so the first publish after this rewrite turns the xite into the
-channel hub. `since_week` is the pool week of that publish.
 
 ## License
 
