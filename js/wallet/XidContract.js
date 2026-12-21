@@ -52,7 +52,7 @@
   var LEGACY_RECHECK_MS = 30000;
 
   var DNS_RECORD_TYPES = [
-    { type: 65280, label: "EPIXNET", title: "EpixNet xite (recommended)", field: "Xite address or URL", placeholder: "epix1... or your full EpixNet xite URL", help: "Point your name to a published xite. EpixNet uses this address when someone opens your name.", example: "Copy the epix1... xite address from its URL in EpixNet, or paste the full URL here." },
+    { type: 65280, label: "EPIXNET", title: "EpixNet xite (recommended)", field: "Xite address or URL", placeholder: "epix1... or your full EpixNet xite URL", help: "Point your name to a published xite. EpixNet uses this address when someone opens your name.", example: "Use a 43-character legacy or 63-character hybrid xite address." },
     { type: 1, label: "A", title: "A · IPv4 address", field: "IPv4 address", placeholder: "93.184.216.34", help: "Store the IPv4 address of a web server.", example: "Example: 93.184.216.34" },
     { type: 28, label: "AAAA", title: "AAAA · IPv6 address", field: "IPv6 address", placeholder: "2001:db8::1", help: "Store the IPv6 address of a web server.", example: "Example: 2001:db8::1" },
     { type: 5, label: "CNAME", title: "CNAME · Hostname alias", field: "Target hostname", placeholder: "www.example.com", help: "Store another hostname as the target for this name.", example: "Enter a hostname, without https:// or a page path." },
@@ -126,7 +126,7 @@
     // xite address that EpixNet's resolver expects in an EPIXNET record.
     xiteAddress: function (input) {
       var value = String(input || "").trim();
-      if (Bech32.isBech32Address(value)) return value;
+      if (Bech32.isXiteAddress(value)) return value;
       try {
         var url = new URL(value, "http://localhost");
         if (!/^(https?|epix):$/.test(url.protocol)) return null;
@@ -134,12 +134,12 @@
         // and raw-address hosts also identify the xite in the hostname.
         var host = url.hostname.toLowerCase();
         var addressHost = host.endsWith(".epix") ? host.slice(0, -5) : host;
-        if (Bech32.isBech32Address(addressHost)) return addressHost;
+        if (Bech32.isXiteAddress(addressHost)) return addressHost;
         // A native xite host must not be replaced by an address-shaped
         // page path. Only ordinary HTTP gateways use the first path part.
         if (url.protocol === "epix:" || host.endsWith(".epix") || (host.indexOf("epix1") === 0 && host.indexOf(".") === -1)) return null;
         var part = decodeURIComponent(url.pathname).split("/").filter(Boolean)[0];
-        return Bech32.isBech32Address(part) ? part : null;
+        return Bech32.isXiteAddress(part) ? part.trim() : null;
       } catch (e) { return null; }
     },
 

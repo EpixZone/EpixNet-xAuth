@@ -9,6 +9,7 @@ const { h } = require('../js/lib/maquette.js');
 const OWNER = '0x1111111111111111111111111111111111111111';
 const OTHER = '0x2222222222222222222222222222222222222222';
 const EPIXNET = 65280;
+const { LEGACY_XITE, HYBRID_XITE } = require('./xite-addresses.cjs');
 
 function setup(options = {}) {
   const simulations = [];
@@ -85,40 +86,69 @@ test('wallet initialization does not query DNS before a name page has been opene
   assert.equal(page.dns.error, '');
 });
 
-test('EpixNet values normalize copied local and gateway URLs to the raw xite address', () => {
-  const { c, address } = setup();
-  for (const input of [address, ` ${address} `, `http://127.0.0.1:43110/${address}/index.html?view=1#title`, `https://gateway.example/${address}/`, `/${address}/page.html`]) {
-    assert.equal(c.XidContract.xiteAddress(input), address, input);
-    const result = c.XidContract.recordValue(EPIXNET, input);
-    assert.equal(result.error, '');
-    assert.equal(result.value, address);
-  }
-});
+for (const [address, other] of [[LEGACY_XITE, HYBRID_XITE], [HYBRID_XITE, LEGACY_XITE]]) {
+  test(`EpixNet records normalize ${address.length}-character addresses and prefer native hosts over page paths`, () => {
+    const { c } = setup();
+    for (const input of [
+      address,
+      ` ${address} `,
+      `http://127.0.0.1:43110/${address}/index.html?view=1#title`,
+      `https://gateway.example/${address}/`,
+      `https://gateway.example/%20${address}%20/`,
+      `/${address}/page.html`,
+      `https://${address}.epix/`,
+      `http://${address}.epix/page.html?view=1#title`,
+      `https://${address}/${other}/`,
+      `https://${address}.epix/${other}/`,
+      `epix://${address}/page.html`,
+      `epix://${address}.epix/${other}/`
+    ]) {
+      assert.equal(c.XidContract.xiteAddress(input), address, input);
+      const result = c.XidContract.recordValue(EPIXNET, input);
+      assert.equal(result.error, '', input);
+      assert.equal(result.value, address, input);
+    }
+  });
+
+  test(`replacing a ${other.length}-character destination previews and simulates the full ${address.length}-character address`, async () => {
+    const { c, dns, simulations, pending, signerCalls } = setup();
+    dns.records = [{ record_type: '65280', value: other, ttl: '7200' }];
+    dns.handleEditClick({ currentTarget: { getAttribute: () => '65280' } });
+    assert.equal(dns.recordValue, other);
+    dns.handleValueInput({ target: { value: `https://${address}.epix/${other}/` } });
+    const form = dns.renderForm();
+    const preview = nodes(form).find(node => node.vnodeSelector === 'div.record-preview');
+    assert.equal(text(nodes(preview).find(node => node.vnodeSelector === 'span.mono')), address);
+    assert.equal(byId(form, 'dns-value').properties['aria-invalid'], 'false');
+    const save = nodes(form).find(node => node.vnodeSelector.startsWith('button') && text(node) === 'Save xite address');
+    assert.equal(save.properties.disabled, false);
+    save.properties.onclick();
+    await pending();
+    assert.equal(simulations.length, 1);
+    const args = c.XidContract.interface().decodeFunctionData('setDNSRecord', simulations[0].data);
+    assert.deepEqual(Array.from(args), ['alice', 'epix', 65280n, address, 7200n]);
+    assert.equal(signerCalls(), 0);
+  });
+}
 
 test('EpixNet records reject checksum failures, EVM addresses and unsupported URL schemes', () => {
   const { c, address } = setup();
   const badChecksum = address.slice(0, -1) + (address.endsWith('q') ? 'p' : 'q');
   const wrongPrefix = c.Bech32.encode('cosmos', new Uint8Array(20));
-  const wrongLength = c.Bech32.encode('epix', new Uint8Array(32));
-  for (const input of ['', OWNER, badChecksum, wrongPrefix, wrongLength, `https://gateway.example/${badChecksum}/`, `ftp://gateway.example/${address}`, `javascript:${address}`]) {
+  const badHybrid = HYBRID_XITE.slice(0, -1) + 'q';
+  for (const input of [
+    '', OWNER, badChecksum, badHybrid, wrongPrefix, HYBRID_XITE.toUpperCase(),
+    c.Bech32.encode('epix', new Uint8Array(32)), // 32 bytes with the legacy checksum
+    'epix1qyqszqgpqyqszqgpqyqszqgpqyqszqgpjyl809', // Bech32m, 20 bytes
+    'epix1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqykm3mrl', // Bech32m, 31 bytes
+    'epix18c9p9yndy6yrnjweq98t7yv7629xvauesc08vg9uykh7eye4adz3d79wfp', // Valid Bech32m checksum, nonzero padding
+    `https://gateway.example/${badChecksum}/`,
+    `https://gateway.example/${badHybrid}/`,
+    `https://${badHybrid}.epix/${address}/`,
+    `ftp://gateway.example/${address}`, `javascript:${address}`
+  ]) {
     assert.equal(c.XidContract.xiteAddress(input), null, input);
     assert.match(c.XidContract.recordValue(EPIXNET, input).error, /valid epix1/);
-  }
-});
-
-test('native browser and epix links use the xite hostname before any address-shaped page path', () => {
-  const { c, address } = setup();
-  const otherAddress = c.Bech32.evmToBech32(OWNER);
-  for (const input of [
-    `https://${address}.epix/`,
-    `http://${address}.epix/page.html?view=1#title`,
-    `https://${address}/${otherAddress}/`,
-    `https://${address}.epix/${otherAddress}/`,
-    `epix://${address}/page.html`,
-    `epix://${address}.epix/${otherAddress}/`
-  ]) {
-    assert.equal(c.XidContract.xiteAddress(input), address, input);
-    assert.equal(c.XidContract.recordValue(EPIXNET, input).value, address, input);
   }
 });
 
@@ -170,6 +200,7 @@ test('the editor opens with EpixNet first, associated labels and contextual guid
     assert.ok(nodes(form).some(node => node.vnodeSelector === 'label.field' && node.properties.for === id));
   }
   assert.match(text(form), /Copy its epix1/);
+  assert.match(text(byId(form, 'dns-value-help')), /43-character.*63-character/);
   assert.match(text(form), /wallet address and linked login identity have different roles/);
   assert.equal(byId(form, 'dns-value').properties['aria-describedby'], 'dns-value-help dns-value-error');
   const save = nodes(form).find(node => node.vnodeSelector.startsWith('button') && text(node) === 'Save xite address');
@@ -216,6 +247,7 @@ test('invalid input, unavailable records, or lost ownership never reach a simula
   const { page, dns, address, simulations, signerCalls } = setup();
   const cases = [
     () => { dns.recordValue = OWNER; },
+    () => { dns.recordValue = HYBRID_XITE.slice(0, -1) + 'q'; },
     () => { dns.recordTTL = '59'; },
     () => { dns.recordTTL = '604801'; },
     () => { dns.recordTTL = ''; },

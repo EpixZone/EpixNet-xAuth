@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ethers = require('../js/lib/ethers.umd.min.js');
 const { h } = require('../js/lib/maquette.js');
+const { HYBRID_XITE } = require('./xite-addresses.cjs');
 const ZERO = '0x0000000000000000000000000000000000000000';
 const OWNER_A = '0x1111111111111111111111111111111111111111';
 const OWNER_B = '0x2222222222222222222222222222222222222222';
@@ -171,6 +172,24 @@ test('wallet lookup rejects malformed bech32 before contacting the chain', async
   lookup.input = 'epix1notavalidaddress'; await lookup.lookup();
   assert.equal(requests, 0);
   assert.match(lookup.error, /valid checksum/);
+});
+
+test('hybrid xite addresses cannot be used as wallets or linked identities', async () => {
+  let requests = 0;
+  const unexpected = async () => { requests++; throw new Error('Unexpected lookup'); };
+  const { c } = setup({ rest: { namesAll: unexpected, reverse: unexpected, reverseIdentity: unexpected } });
+  assert.equal(c.Bech32.isXiteAddress(HYBRID_XITE), true);
+  assert.equal(c.Bech32.isBech32Address(HYBRID_XITE), false);
+  assert.equal(c.Bech32.decode(HYBRID_XITE), null);
+  assert.equal(c.Bech32.bech32ToEvm(HYBRID_XITE), null);
+  assert.equal(c.Bech32.normalizeToEvmAddress(HYBRID_XITE), null);
+  const search = new c.SearchPage();
+  for (const lookup of [search.reverse, search.identity]) {
+    lookup.input = HYBRID_XITE;
+    await lookup.lookup();
+    assert.match(lookup.error, /valid checksum/);
+  }
+  assert.equal(requests, 0);
 });
 
 test('wallet lookup ignores an old response after another wallet is submitted', async () => {
