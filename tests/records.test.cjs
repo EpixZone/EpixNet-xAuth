@@ -97,6 +97,8 @@ for (const [address, other] of [[LEGACY_XITE, HYBRID_XITE], [HYBRID_XITE, LEGACY
       `https://gateway.example/%20${address}%20/`,
       `/${address}/page.html`,
       `https://${address}.epix/`,
+      `https://${address}.content.epix/${other}/`,
+      `http://${address.length === 43 ? 'epix-' : ''}${address}.localhost:42222/${other}/`,
       `http://${address}.epix/page.html?view=1#title`,
       `https://${address}/${other}/`,
       `https://${address}.epix/${other}/`,
@@ -145,6 +147,10 @@ test('EpixNet records reject checksum failures, EVM addresses and unsupported UR
     `https://gateway.example/${badChecksum}/`,
     `https://gateway.example/${badHybrid}/`,
     `https://${badHybrid}.epix/${address}/`,
+    `http://${badHybrid}.localhost:42222/${address}/`,
+    `http://epix-${HYBRID_XITE}.localhost:42222/${address}/`,
+    `http://${LEGACY_XITE}.localhost:42222/${address}/`,
+    `https://${badHybrid}.content.epix/${address}/`,
     `ftp://gateway.example/${address}`, `javascript:${address}`
   ]) {
     assert.equal(c.XidContract.xiteAddress(input), null, input);

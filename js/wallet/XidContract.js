@@ -133,7 +133,14 @@
         // The native browser uses https://<address>.epix/; epix:// links
         // and raw-address hosts also identify the xite in the hostname.
         var host = url.hostname.toLowerCase();
-        var addressHost = host.endsWith(".epix") ? host.slice(0, -5) : host;
+        // A copied content URL also identifies the Xite by its host. The
+        // native address fills the DNS label, so only legacy hosts use epix-.
+        var local = /^(epix-)?(epix1[^.]+)\.localhost$/.exec(host);
+        if (local) {
+          var address = local[2];
+          return address.length === (local[1] ? 43 : 63) && Bech32.isXiteAddress(address) ? address : null;
+        }
+        var addressHost = host.replace(/(?:\.content)?\.epix$/, "");
         if (Bech32.isXiteAddress(addressHost)) return addressHost;
         // A native xite host must not be replaced by an address-shaped
         // page path. Only ordinary HTTP gateways use the first path part.
