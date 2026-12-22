@@ -80,8 +80,12 @@ of maquette elements, without inserting generated HTML.
 ### Xite and other records
 
 - **EpixNet xite** is the first and default record type (65280). A setup guide
-  explains how to point a name to a published xite. Paste its address or full
-  URL to preview the destination; only the xite address is stored on-chain.
+  explains how to point a name to a published xite. Paste the full `epix1…`
+  address or its EpixNet URL and check the preview before saving. Both legacy
+  addresses (43 characters, Bech32) and hybrid addresses (63 characters,
+  Bech32m) work. The record stores the address alone. Visitors need a node
+  that supports the target format. Wallets and linked identities keep their
+  existing account format.
 - A, AAAA, NS, CNAME, MX, TXT and SRV include descriptions and examples.
   These are on-chain settings. This app does not provide public DNS hosting;
   a service must support reading xID records to use them.

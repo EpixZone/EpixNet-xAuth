@@ -1,9 +1,10 @@
-// BIP-173 bech32, hand-written so the xite carries no npm package. Only what
-// the app needs: encode/decode, EVM <-> epix1 conversion, and validators.
+// Bech32 accounts and legacy xites (BIP-173), Bech32m native xites (BIP-350).
 (function () {
   var CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
   var GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
   var PREFIX = "epix";
+  var BECH32 = 1;
+  var BECH32M = 0x2bc830a3;
 
   function polymod(values) {
     var chk = 1;
@@ -27,7 +28,7 @@
 
   function createChecksum(hrp, data) {
     var values = hrpExpand(hrp).concat(data).concat([0, 0, 0, 0, 0, 0]);
-    var mod = polymod(values) ^ 1;
+    var mod = polymod(values) ^ BECH32;
     var ret = [];
     for (var p = 0; p < 6; p++) ret.push((mod >> (5 * (5 - p))) & 31);
     return ret;
@@ -61,9 +62,8 @@
     return out;
   }
 
-  // Lowercase only (an address is never shown mixed-case here); null when
-  // the string is not valid bech32.
-  function decode(str) {
+  // Lowercase only. Reject invalid checksums and nonzero trailing padding.
+  function decodeWithChecksum(str, checksum) {
     if (typeof str !== "string" || str.length > 90 || str !== str.toLowerCase()) return null;
     var pos = str.lastIndexOf("1");
     if (pos < 1 || pos + 7 > str.length) return null;
@@ -74,10 +74,15 @@
       if (d === -1) return null;
       data.push(d);
     }
-    if (polymod(hrpExpand(hrp).concat(data)) !== 1) return null;
+    if (polymod(hrpExpand(hrp).concat(data)) !== checksum) return null;
     var bytes = convertBits(data.slice(0, -6), 5, 8, false);
     if (!bytes) return null;
     return { hrp: hrp, bytes: bytes };
+  }
+
+  // Keep the public decoder and all wallet conversions Bech32-only.
+  function decode(str) {
+    return decodeWithChecksum(str, BECH32);
   }
 
   window.Bech32 = {
@@ -102,6 +107,16 @@
     isBech32Address: function (str) {
       var d = decode(String(str || "").trim());
       return !!d && d.hrp === PREFIX && d.bytes.length === 20;
+    },
+
+    // Match EpixNet's xite address rules without widening account validation.
+    isXiteAddress: function (str) {
+      if (typeof str !== "string") return false;
+      var value = str.trim();
+      if (value.length === 43) return window.Bech32.isBech32Address(value);
+      if (value.length !== 63) return false;
+      var d = decodeWithChecksum(value, BECH32M);
+      return !!d && d.hrp === PREFIX && d.bytes.length === 32;
     },
 
     // The loose gate the search page's lookup buttons used.

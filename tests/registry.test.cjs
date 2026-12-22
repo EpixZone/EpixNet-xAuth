@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { HYBRID_XITE } = require('./xite-addresses.cjs');
 
 function client() {
   const calls = [];
@@ -68,6 +69,20 @@ test('preserves registration heights and identifies profiles, active identities 
     { name: 'dan', block: null, profile: false, identities: 0, xite: false },
     { name: 'eve', block: null, profile: false, identities: 0, xite: false }
   ]);
+});
+
+test('directory counts a hybrid xite only with a valid EPIXNET record', async () => {
+  const { c, directory } = client();
+  const record = (name, value, record_type = '65280') => domain(name, { dns_records: [{ record_type, value }] });
+  c.data = page([
+    record('alice', HYBRID_XITE),
+    record('bob', HYBRID_XITE.slice(0, -1) + 'q'),
+    record('carol', c.Bech32.encode('epix', new Uint8Array(32))),
+    record('dan', HYBRID_XITE, 16),
+    record('eve', [HYBRID_XITE])
+  ]);
+  await directory.loadNext();
+  assert.deepEqual(Array.from(directory.names, entry => entry.xite), [true, false, false, false, false]);
 });
 
 test('rejects malformed pages without accepting partial results', async () => {

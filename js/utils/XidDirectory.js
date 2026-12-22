@@ -21,7 +21,7 @@
       block: validBlock ? BigInt(block) : null,
       profile: hasProfile,
       identities: (domain.identities || []).filter(function (id) { return id && id.active === true; }).length,
-      xite: !!target && typeof target.value === "string" && Bech32.isBech32Address(target.value)
+      xite: !!target && Bech32.isXiteAddress(target.value)
     };
   }
 
