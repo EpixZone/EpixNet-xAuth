@@ -77,17 +77,21 @@ test('standalone Back updates routing state so the last navigation item works ag
   assert.equal(prevented, true);
 });
 
-test('site-info notifications update app state and reach only the active page', () => {
+function wrapperApp() {
   const { c, load } = harness();
   load('lib/epixframe.js');
-  const dispatch = c.EpixFrame.prototype._onMessage;
-  // Skip boot and browser setup, but exercise the real wrapper dispatcher.
-  // The dispatcher emits the matching on() event after each hook; XidApp
-  // registers no listeners, so the stub base only needs a no-op _emit.
-  c.EpixFrame = class { _emit() {} };
+  // Keep the real frame state and dispatcher. Skip the browser connection
+  // and the UI boot hook that the frame would call immediately afterwards.
+  c.EpixFrame = class extends c.EpixFrame {
+    _connect() { this.init = () => {}; }
+  };
   c.addEventListener = () => {};
   load('XidApp.js');
-  const app = c.Page;
+  return c.Page;
+}
+
+test('site-info notifications update app state and reach only the active page', () => {
+  const app = wrapperApp();
   const delivered = [];
   let renders = 0, hiddenCalls = 0;
   app.projector = { scheduleRender() { renders++; } };
@@ -97,29 +101,20 @@ test('site-info notifications update app state and reach only the active page', 
   };
   app.content = app.pages.active;
   const info = { event: ['file_done', 'data/users/person.epix/data.json'], auth_address: 'local-peer' };
-  dispatch.call(app, { data: { cmd: 'setSiteInfo', params: info } });
+  app._onMessage({ data: { cmd: 'setSiteInfo', params: info } });
   assert.equal(app.site_info, info);
   assert.deepEqual(delivered, [info]);
   assert.equal(hiddenCalls, 0);
   assert.equal(renders, 1);
   app.content = {};
   const next = { event: ['updated'] };
-  dispatch.call(app, { data: { cmd: 'setSiteInfo', params: next } });
+  app._onMessage({ data: { cmd: 'setSiteInfo', params: next } });
   assert.equal(app.site_info, next);
   assert.equal(renders, 2, 'pages without a notification handler still render');
 });
 
 test('websocket reconnect notifies the current page after fresh site info arrives', () => {
-  const { c, load } = harness();
-  load('lib/epixframe.js');
-  const dispatch = c.EpixFrame.prototype._onMessage;
-  // Skip boot and browser setup, but exercise the real wrapper dispatcher.
-  // The dispatcher emits the matching on() event after each hook; XidApp
-  // registers no listeners, so the stub base only needs a no-op _emit.
-  c.EpixFrame = class { _emit() {} };
-  c.addEventListener = () => {};
-  load('XidApp.js');
-  const app = c.Page;
+  const app = wrapperApp();
   let callback, renders = 0, previousCalls = 0, currentCalls = 0;
   const info = { auth_address: 'reconnected-peer' };
   app.projector = { scheduleRender() { renders++; } };
@@ -129,7 +124,7 @@ test('websocket reconnect notifies the current page after fresh site info arrive
     assert.equal(Object.keys(parameters).length, 0);
     callback = done;
   };
-  dispatch.call(app, { data: { cmd: 'wrapperOpenedWebsocket', params: {} } });
+  app._onMessage({ data: { cmd: 'wrapperOpenedWebsocket', params: {} } });
   assert.equal(previousCalls, 0);
   assert.equal(renders, 0);
   app.content = { onReconnect() { assert.equal(app.site_info, info); currentCalls++; } };
@@ -139,7 +134,7 @@ test('websocket reconnect notifies the current page after fresh site info arrive
   assert.equal(previousCalls, 0, 'a page left while siteInfo loads must not receive the reconnect');
   assert.equal(renders, 1);
   app.content = {};
-  dispatch.call(app, { data: { cmd: 'wrapperOpenedWebsocket', params: {} } });
+  app._onMessage({ data: { cmd: 'wrapperOpenedWebsocket', params: {} } });
   callback(info);
   assert.equal(renders, 2, 'pages without a reconnect handler still render');
 });
