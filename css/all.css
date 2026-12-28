@@ -645,6 +645,16 @@ button.btn-primary:disabled:hover { background: var(--epix-accent) }
 }
 
 /* Profile Markdown editor and rendered bio. */
+.profile-head { flex-wrap: wrap }
+.profile-photo { overflow-wrap: anywhere }
+.profile-photo .row-gap > span { flex: 1 1 160px; min-width: 0 }
+.profile-photo code { user-select: all }
+.profile-photo .btn { max-width: 100%; white-space: normal }
+.photo-picker { position: relative; overflow: hidden }
+.photo-picker:focus-within { outline: 2px solid var(--epix-focus); outline-offset: 2px }
+.photo-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
+.photo-url summary { width: fit-content; padding: 5px 0; color: var(--epix-link); cursor: pointer; font-size: 13px }
+.photo-url .field { margin-top: 8px }
 .profile-editor { width: 100%; min-width: 0 }
 .profile-editor-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px }
 .profile-editor-head .field { margin: 0; font-size: 14px; color: var(--epix-text) }

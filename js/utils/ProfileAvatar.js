@@ -2,6 +2,8 @@
 (function () {
   var SIZE = 56; // Largest .avatar in css/all.css.
   var MAX_SAMPLE_SIDE = 512;
+  var PNG_PREFIX = "data:image/png;base64,";
+  var MAX_PHOTO_BYTES = 256 * 1024;
   var KEY = "xid.avatar-thumbnails.v1";
   var LIMIT = 32;
   var LIFETIME = 24 * 60 * 60 * 1000;
@@ -72,18 +74,21 @@
     }).catch(function () { /* Quotas and disabled storage only affect subsequent visits. */ });
   }
 
-  async function thumbnail(image) {
-    var width = image.naturalWidth, height = image.naturalHeight;
+  function squareCrop(image, width, height, limit) {
     var side = Math.min(width, height);
-    // Crop as object-fit: cover would. Limit the working raster before
-    // applying the JS filter, including for very large or panoramic images.
     var sample = document.createElement("canvas");
-    sample.width = sample.height = Math.min(MAX_SAMPLE_SIDE, side);
+    sample.width = sample.height = Math.min(limit, side);
     var context = sample.getContext("2d");
     context.imageSmoothingQuality = "high";
     context.drawImage(image, Math.floor((width - side) / 2), Math.floor((height - side) / 2), side, side,
       0, 0, sample.width, sample.height);
-    if (side <= SIZE) return sample.toDataURL("image/png");
+    return sample;
+  }
+
+  async function thumbnail(image) {
+    // Bound the working raster before applying the JS filter.
+    var sample = squareCrop(image, image.naturalWidth, image.naturalHeight, MAX_SAMPLE_SIDE);
+    if (sample.width <= SIZE) return sample.toDataURL("image/png");
 
     var result = document.createElement("canvas");
     result.width = result.height = SIZE;
@@ -92,8 +97,52 @@
     return result.toDataURL("image/png");
   }
 
+  // The file picker filter is a hint. Check the header before decoding and
+  // publish only pixels from the canvas, never the original file or its EXIF.
+  async function isPhoto(file) {
+    var header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    var bytes = String.fromCodePoint(...header);
+    return bytes.startsWith("\x89PNG\r\n\x1a\n") || bytes.startsWith("\xff\xd8\xff") ||
+      (bytes.startsWith("RIFF") && bytes.endsWith("WEBP"));
+  }
+
+  async function preparePhoto(file) {
+    if (!file.size || file.size > 8 * 1024 * 1024) throw new Error("Choose a photo up to 8 MiB.");
+    if (!await isPhoto(file)) throw new Error("Choose a JPEG, PNG or WebP photo.");
+    var image;
+    try {
+      image = await createImageBitmap(file);
+      // A noisy or transparent 256 px square can exceed the file limit.
+      for (var side of [256, 224]) {
+        var png = squareCrop(image, image.width, image.height, side).toDataURL("image/png");
+        if (png.startsWith(PNG_PREFIX) && png.length > PNG_PREFIX.length && atob(png.slice(PNG_PREFIX.length)).length <= MAX_PHOTO_BYTES) return png;
+      }
+    } catch (_) {
+      throw new Error("Could not read this photo. Try a different JPEG, PNG or WebP.");
+    } finally {
+      image?.close();
+    }
+    throw new Error("Could not fit this photo in the xID Lockr. Try another photo.");
+  }
+
+  async function publishPhoto(directory, png) {
+    var address = EpixAvatar.profileAddress;
+    var file = await Page.cmd("publicFilePublish", {
+      address: address, directory: directory, filename: "avatar.png", content_base64: png.slice(PNG_PREFIX.length)
+    });
+    var prefix = "epix://" + address + "/data/users/" + directory + "/avatar.png?sha512=";
+    if (file?.error || typeof file?.published !== "boolean" || !EpixAvatar.isProfilePicture(file.url) || !file.url.startsWith(prefix)) {
+      throw new Error("Could not verify the signed photo. Your profile has not changed.");
+    }
+    return file;
+  }
+
   async function mount(image) {
     var source = image.getAttribute("data-avatar-url");
+    if (window.EpixAvatar?.isLockr?.(source)) {
+      image.onerror = function () { image.style.display = "none"; };
+      return EpixAvatar.bind(image, source, SIZE, { frame: Page });
+    }
     var url = displayUrl(source);
     if (!loading) loading = readCache();
     await loading;
@@ -137,6 +186,8 @@
   }
 
   window.ProfileAvatar = {
+    preparePhoto: preparePhoto,
+    publishPhoto: publishPhoto,
     render: function (source, alt) {
       return h("img.avatar", { key: source, "data-avatar-url": source, alt: alt, referrerpolicy: "no-referrer", loading: "lazy", afterCreate: mount });
     }

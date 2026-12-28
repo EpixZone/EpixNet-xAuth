@@ -21,7 +21,7 @@ function button(value, label) { return nodes(value).find(node => node.vnodeSelec
 function setup() {
   const writes = [];
   const c = {
-    h, URL, TextEncoder, setTimeout, clearTimeout,
+    h, URL, TextEncoder, atob, setTimeout, clearTimeout,
     Page: { render() {}, handleLinkClick() {}, auth_address: null },
     Chain: { DEFAULT_TLD: 'epix', explorerTxUrl: () => '', evmTxUrl: () => '' },
     Wallet: { address: OWNER },
@@ -41,7 +41,7 @@ function setup() {
   };
   c.window = c;
   vm.createContext(c);
-  for (const file of ['lib/marked.min.js', 'utils/Text.js', 'utils/Bech32.js', 'utils/Format.js', 'utils/ProfileMarkdown.js', 'utils/ProfileEditor.js', 'utils/ProfileAvatar.js', 'wallet/TxState.js', 'pages/NameDetailPage.js']) {
+  for (const file of ['lib/marked.min.js', 'lib/epix-avatar.js', 'utils/Text.js', 'utils/Bech32.js', 'utils/Format.js', 'utils/ProfileMarkdown.js', 'utils/ProfileEditor.js', 'utils/ProfileAvatar.js', 'wallet/TxState.js', 'pages/NameDetailPage.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), c, { filename: file });
   }
   const page = new c.NameDetailPage();
@@ -300,4 +300,253 @@ test('switching names invalidates the old save and preserves the new editor', as
   page.profileLoading = false; page.bio = 'bob source'; profile.handleEdit(); input(profile, 'bob draft');
   writes[0].complete(); await flush();
   assert.equal(page.name, 'bob'); assert.equal(profile.editing, true); assert.equal(profile.editBio, 'bob draft');
+});
+
+const PHOTO_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR8kAAAAASUVORK5CYII=';
+const PHOTO_PREVIEW = 'data:image/png;base64,' + PHOTO_PNG;
+
+function photoEditor(selected = 'alice.epix') {
+  const editor = setup();
+  const {c, profile} = editor;
+  const calls = [], crops = [];
+  const url = 'epix://' + c.EpixAvatar.profileAddress + '/data/users/alice.epix/avatar.png?sha512=' + 'a'.repeat(64);
+  const publish = deferred();
+  c.Page.isEmbedded = true;
+  c.Page.site_info = {xid_directory: selected};
+  c.Page.cmd = async (name, args) => {
+    calls.push({name, args});
+    if (name === 'certXid') return 'ok';
+    if (name === 'siteInfo') return {xid_directory: 'alice.epix'};
+    if (name === 'publicFilePublish') return publish.promise;
+    throw new Error('Unexpected command ' + name);
+  };
+  const bitmap = {width: 1200, height: 800, close() { this.closed = true; }};
+  c.createImageBitmap = async () => bitmap;
+  c.document = {createElement: () => ({
+    getContext: () => ({drawImage: (...args) => crops.push(args.slice(1))}),
+    toDataURL: type => { assert.equal(type, 'image/png'); return PHOTO_PREVIEW; }
+  })};
+  profile.handleEdit();
+  const original = new Blob([Uint8Array.of(255, 216, 255), 'camera metadata']);
+  function choose(file = original) { return profile.handlePhoto({target: {files: [file]}}); }
+  return {...editor, calls, crops, url, publish, bitmap, choose};
+}
+
+test('the square preview stays local and can be replaced, restored or discarded', async () => {
+  const {profile, page, calls, crops, writes, bitmap, choose} = photoEditor();
+  assert.ok(element(profile.render(), 'profile-photo'));
+  await choose();
+  assert.deepEqual(crops, [[200, 0, 800, 800, 0, 0, 256, 256]]);
+  assert.equal(bitmap.closed, true);
+  assert.equal(profile.photoPreview().properties.src, PHOTO_PREVIEW);
+  assert.match(text(profile.render()), /replaces any previous upload/);
+  bitmap.height = 1600;
+  await choose();
+  assert.deepEqual(crops[1], [0, 200, 1200, 1200, 0, 0, 256, 256]);
+  profile.handleUndoPhoto();
+  assert.equal(profile.editAvatar, page.avatar);
+  assert.equal(profile.photo, '');
+  await choose();
+  profile.handleCancel();
+  assert.equal(profile.photo, '');
+  assert.deepEqual(calls, []);
+  assert.deepEqual(writes, []);
+});
+
+test('unsupported or oversized files never reach the image decoder', async () => {
+  const {profile, bitmap, choose, calls} = photoEditor();
+  await choose(new Blob(['<svg/>'], {type: 'image/png'}));
+  assert.match(text(profile.render()), /Choose a JPEG/);
+  await choose({size: 8 * 1024 * 1024 + 1});
+  assert.match(text(profile.render()), /Choose a photo up to 8 MiB/);
+  assert.equal(bitmap.closed, undefined);
+  assert.equal(profile.photo, '');
+  assert.deepEqual(calls, []);
+});
+
+test('publishing requires a matching identity, then submits the pinned URL after native approval', async () => {
+  const {profile, page, calls, choose, publish, url, writes, c} = photoEditor('bob.epix');
+  await choose();
+  assert.equal(button(profile.render(), 'Publish photo and save').properties.disabled, true);
+  profile.handleSave();
+  assert.deepEqual(calls, []);
+  await profile.handleSelectIdentity();
+  assert.deepEqual(calls.map(call => call.name), ['certXid', 'siteInfo']);
+  assert.equal(button(profile.render(), 'Choose xID'), undefined);
+  profile.handleSave();
+  profile.handleSave();
+  profile.handleRemovePhoto();
+  input(profile, 'late change');
+  assert.equal(profile.editBio, page.bio);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].name, 'publicFilePublish');
+  assert.deepEqual({...calls[2].args}, {
+    address: c.EpixAvatar.profileAddress, directory: 'alice.epix', filename: 'avatar.png', content_base64: PHOTO_PNG
+  });
+  assert.match(text(profile.render()), /Publishing photo/);
+  assert.equal(writes.length, 0);
+  publish.resolve({url, published: true});
+  await flush();
+  assert.equal(writes[0].fn, 'updateProfile');
+  assert.deepEqual(Array.from(writes[0].args), ['alice', 'epix', url, page.bio]);
+  writes[0].reject(new Error('User rejected request'));
+  await flush();
+  assert.match(text(profile.render()), /photo is public/);
+  profile.handleSave();
+  assert.equal(calls.length, 3);
+  assert.equal(writes[1].args[2], url);
+  writes[1].complete();
+  await flush();
+  assert.equal(profile.editing, false);
+  assert.equal(profile.photo, '');
+});
+
+test('Add photo and Change photo open a compact editor and leave the biography alone', async () => {
+  const {profile, page, choose, publish, url, calls, writes} = photoEditor();
+  profile.handleCancel();
+  const previous = page.avatar;
+  page.avatar = '';
+  assert.match(text(profile.render()), /Add photo/);
+  page.avatar = previous;
+  assert.match(text(profile.render()), /Change photo/);
+  page.profileLoading = true;
+  assert.equal(element(profile.render(), 'profile-photo').properties.disabled, true);
+  page.profileLoading = false;
+  await choose();
+  assert.equal(element(profile.render(), 'profile-bio'), undefined);
+  assert.equal(element(profile.render(), 'profile-avatar'), undefined);
+  assert.equal(calls.length, 0);
+  page.bio = 'Fresh biography from a profile refresh';
+  profile.handleSave();
+  publish.resolve({url, published: true});
+  await flush();
+  assert.deepEqual(Array.from(writes[0].args), ['alice', 'epix', url, page.bio]);
+});
+
+test('a local photo requires a separate decision before opening the wallet', async () => {
+  const {profile, choose, publish, url, writes, calls} = photoEditor();
+  await choose();
+  profile.handleSave();
+  publish.resolve({url, published: false});
+  await flush();
+  assert.match(text(profile.render()), /Keep this node online/);
+  assert.equal(writes.length, 0);
+  assert.equal(button(profile.render(), 'Retry publishing').properties.disabled, false);
+  button(profile.render(), 'Use locally hosted picture').properties.onclick();
+  profile.handleUseLocalPhoto();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].args[2], url);
+  assert.equal(calls.length, 1);
+});
+
+test('publishing again after a local signature waits for peer confirmation', async () => {
+  const {c, profile, choose, publish, url, writes} = photoEditor();
+  await choose();
+  profile.handleSave();
+  publish.resolve({url, published: false});
+  await flush();
+  c.Page.cmd = async () => ({url, published: true});
+  profile.handleSave();
+  await flush();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].args[2], url);
+  assert.equal(profile.localPhotoUrl, '');
+});
+
+test('denied or mismatched uploads keep the draft without opening the wallet', async () => {
+  for (const result of [
+    url => ({published: false, url: url.replace('alice.epix', 'bob.epix')}),
+    url => ({published: true, url: url.replace('alice.epix', 'bob.epix')}),
+    url => ({published: true, url: url.slice(0, -1)}),
+    url => ({published: true, url: url.replace('epix://epix1', 'epix://epix1q')}),
+    url => ({published: true, url, error: 'Publication failed'}),
+    () => ({error: 'Declined'})
+  ]) {
+    const {profile, choose, publish, url, writes} = photoEditor();
+    await choose();
+    profile.handleSave();
+    const response = result(url);
+    publish.resolve(response);
+    await flush();
+    assert.match(profile.photoError, /Could not verify/);
+    assert.equal(button(profile.render(), 'Use locally hosted picture'), undefined);
+    assert.equal(profile.photo, PHOTO_PREVIEW);
+    assert.equal(profile.canSave(), true);
+    assert.equal(writes.length, 0);
+  }
+});
+
+test('declining the native prompt keeps the preview private and does not request a wallet transaction', async () => {
+  const {profile, choose, publish, writes} = photoEditor();
+  await choose();
+  profile.handleSave();
+  publish.reject({error: 'Publication cancelled'});
+  await flush();
+  assert.match(text(profile.render()), /Publication cancelled/);
+  assert.equal(profile.needsUpload, true);
+  assert.equal(profile.canSave(), true);
+  assert.equal(writes.length, 0);
+});
+
+test('a late publication never opens the wallet on another profile, page or account', async () => {
+  for (const change of [
+    page => page.leave(),
+    page => page.enter('epix', 'bob', null),
+    page => page.onWalletChanged(),
+    page => { page.owner = OTHER; }
+  ]) {
+    const {profile, page, choose, publish, url, writes} = photoEditor();
+    await choose();
+    profile.handleSave();
+    change(page);
+    publish.resolve({url, published: true});
+    await flush();
+    assert.equal(writes.length, 0);
+    assert.notEqual(profile.editAvatar, url);
+  }
+});
+
+test('changing the selected xID during publication requires reselecting it before saving', async () => {
+  const {c, profile, choose, publish, url, writes} = photoEditor();
+  await choose();
+  profile.handleSave();
+  c.Page.site_info.xid_directory = 'bob.epix';
+  publish.resolve({url, published: true});
+  await flush();
+  assert.equal(writes.length, 0);
+  assert.ok(button(profile.render(), 'Choose xID'));
+  assert.equal(profile.canSave(), false);
+  await profile.handleSelectIdentity();
+  profile.handleSave();
+  assert.equal(writes[0].args[2], url);
+});
+
+test('removing the picture only clears the on-chain link and leaves the bio intact', async () => {
+  const {profile, page, choose, writes, calls} = photoEditor();
+  await choose();
+  profile.handleRemovePhoto();
+  assert.match(text(profile.render()), /Other people may still have copies/);
+  profile.handleSave();
+  assert.equal(writes[0].args[2], '');
+  assert.equal(writes[0].args[3], page.bio);
+  assert.deepEqual(calls, []);
+});
+
+test('Lockr pictures use the shared demand loader instead of assigning an epix URL to an image', async () => {
+  const {c, url, profile} = photoEditor();
+  const requests = [];
+  c.EpixAvatar.bind = (image, source, size, options) => {
+    requests.push(source);
+    assert.equal(size, 56);
+    assert.equal(options.frame, c.Page);
+  };
+  for (const source of [url, 'epix://unverified/']) {
+    const view = c.ProfileAvatar.render(source, 'avatar');
+    const image = {isConnected: true, getAttribute: key => view.properties[key]};
+    await view.properties.afterCreate(image);
+    assert.equal(image.src, undefined);
+  }
+  assert.deepEqual(requests, [url, 'epix://unverified/']);
+  profile.handleAvatarInput({target: {value: 'epix://unverified/'}});
+  assert.equal(profile.canSave(), false);
 });
