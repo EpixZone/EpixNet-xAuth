@@ -55,6 +55,26 @@ Address: `epix1xauthduuyn63k6kj54jzgp4l8nnjlhrsyaku8c`
 
 ### Profiles
 
+- Open **My Names**, choose a name, then select **Add photo** or **Change photo**
+  in the Profile card. Use **Edit** to change the picture and bio together.
+  In EpixNet, choose a JPEG, PNG or WebP photo up to 8 MiB. Check the square
+  crop and choose the linked xID for this name if prompted. The preview stays
+  on your device. You can also use an avatar URL or remove the picture.
+- **Publish photo and save** asks EpixNet to publish a public PNG up to
+  256 × 256 pixels to the xID Lockr. Only the cropped pixels are sent.
+  Publishing replaces this name's previous upload and may break the old link,
+  even if you decline the subsequent wallet request. Retry **Save Profile**
+  in the same editor to reuse the published picture.
+- If no peer confirms a copy, choose **Retry publishing** or **Use locally
+  hosted picture**. The latter lets your wallet save the link while your
+  node is the only known source. Keep this node online until another peer
+  saves your picture.
+- Your wallet confirms the profile update. The chain stores the photo's
+  EpixNet link with a digest that identifies this version. Other xites fetch
+  and seed individual pictures on demand. Removing the link from your profile
+  does not erase public copies.
+- The public xID Lockr address is
+  `epix1da5w4e578naeam55ww0uz4mfm0qplh9khr0vdff4et43ag0rykaqaza802`.
 - Avatar URL and bio per name, stored on-chain through the xID precompile
 - Search and profile views request 56px Gravatars for their 56px image slots.
   For other readable images, xID downloads the source once to create a square

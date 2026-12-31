@@ -40,22 +40,35 @@
       this.restoreSelection = false;
       this.restoreEditFocus = false;
       this.tx = new TxState();
-      ["handleEdit", "handleEditNode", "handleCancel", "handleSave", "handleAvatarInput", "handleBioInput",
+      this.clearPhoto();
+      ["handlePhoto", "handleRemovePhoto", "handleUndoPhoto", "handleSelectIdentity", "handleUseLocalPhoto",
+        "handleEdit", "handleEditNode", "handleCancel", "handleSave", "handleAvatarInput", "handleBioInput",
         "handleBioSelection", "handleBioNode", "handleBioKey", "handleFormat", "handleToolMouseDown",
         "handlePreview", "handleWrite", "handleLinkToggle", "handleLinkUrlInput", "handleLinkNode", "handleLinkKey", "handleInsertLink", "handleRetry"].forEach(function (key) {
         this[key] = this[key].bind(this);
       }, this);
     }
 
-    reset() { this.editing = this.previewing = this.linkOpen = this.restoreSelection = this.restoreEditFocus = false; this.linkUrl = ""; this.bioElement = null; this.tx.reset(); }
-    handleEdit() {
+    reset() {
+      this.clearPhoto();
+      this.editing = this.previewing = this.linkOpen = false;
+      this.restoreSelection = this.restoreEditFocus = false;
+      this.linkUrl = "";
+      this.bioElement = null;
+      this.tx.reset();
+    }
+    handleEdit() { return this.beginEdit(false); }
+    beginEdit(photoOnly) {
       if (!this.page.isOwner() || this.page.profileLoading || this.page.profileError) return false;
+      this.clearPhoto();
+      this.photoOnly = photoOnly;
       this.editAvatar = this.page.avatar;
       this.editBio = this.page.bio;
       this.previewing = this.linkOpen = false;
       this.linkUrl = "";
       this.selection = { start: this.editBio.length, end: this.editBio.length };
-      this.editing = this.restoreSelection = true;
+      this.editing = true;
+      this.restoreSelection = !photoOnly;
       this.restoreEditFocus = false;
       this.tx.reset();
       Page.render();
@@ -64,11 +77,76 @@
     handleEditNode(element) {
       if (this.restoreEditFocus && !element.disabled) { this.restoreEditFocus = false; element.focus(); }
     }
-    handleCancel() { if (!this.tx.isBusy) { this.editing = false; this.restoreEditFocus = true; Page.render(); } return false; }
+    handleCancel() { if (!this.busy) { this.clearPhoto(); this.editing = false; this.restoreEditFocus = true; Page.render(); } return false; }
     handleRetry() { this.page.loadProfile(); return false; }
-    handleAvatarInput(e) { if (!this.tx.isBusy) { this.editAvatar = e.target.value; Page.render(); } }
+    clearPhoto() {
+      this.photoTask = null;
+      this.photo = "";
+      this.photoAttached = false;
+      this.localPhotoUrl = "";
+      this.photoError = "";
+    }
+    get busy() { return this.tx.isBusy || !!this.photoTask; }
+    get needsUpload() { return !!this.photo && !this.photoAttached; }
+    get directory() { return this.page.name + "." + this.page.tld; }
+    get needsIdentity() { return !!this.photo && Page.site_info?.xid_directory !== this.directory; }
+    get canChoosePhoto() {
+      return Page.isEmbedded && this.page.tld === "epix" && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(this.page.name);
+    }
+
+    setAvatar(value) {
+      if (this.busy) return;
+      this.clearPhoto();
+      this.editAvatar = value;
+      Page.render();
+    }
+    handleAvatarInput(e) { this.setAvatar(e.target.value); }
+    handleRemovePhoto() { this.setAvatar(""); return false; }
+    handleUndoPhoto() { this.setAvatar(this.page.avatar); return false; }
+
+    // Only the active editor can apply a late reply or start a wallet action.
+    // Navigation, a wallet change, or losing ownership invalidates the task.
+    async photoAction(label, action, apply) {
+      if (!this.editing || this.busy || !this.page.isOwner() || !this.canChoosePhoto) return;
+      var task = this.photoTask = { label: label };
+      this.photoError = "";
+      Page.render();
+      try {
+        var result = await action();
+        if (this.photoTask !== task || !this.page.isOwner()) return;
+        this.photoTask = null;
+        apply(result);
+      } catch (error) {
+        if (this.photoTask === task) {
+          var message = error?.message || error?.error;
+          this.photoError = typeof message === "string" ? message : "Could not update the photo. Please retry.";
+        }
+      } finally {
+        if (this.photoTask === task) this.photoTask = null;
+        Page.render();
+      }
+    }
+    handlePhoto(event) {
+      var file = event.target.files[0];
+      if (!file) return;
+      event.target.value = "";
+      if (!this.editing) this.beginEdit(true);
+      return this.photoAction("Preparing preview…", () => ProfileAvatar.preparePhoto(file), png => {
+        this.photo = png;
+        this.photoAttached = false;
+        this.localPhotoUrl = "";
+      });
+    }
+    handleSelectIdentity() {
+      return this.photoAction("Choosing identity…", async () => {
+        if (await Page.cmd("certXid", []) !== "ok") throw new Error("Select the identity linked to " + this.directory + " to upload.");
+        var info = await Page.cmd("siteInfo", {});
+        if (!info || info.error) throw new Error("Could not check the selected xID. Try again.");
+        return info;
+      }, info => { Page.site_info = info; });
+    }
     handleBioInput(e) {
-      if (this.tx.isBusy) return;
+      if (this.busy) return;
       this.editBio = e.target.value;
       this.handleBioSelection(e);
       Page.render();
@@ -78,7 +156,7 @@
     }
     handleBioNode(element) {
       this.bioElement = element;
-      if (this.restoreSelection && !this.tx.isBusy) {
+      if (this.restoreSelection && !this.busy) {
         this.restoreSelection = false;
         element.focus();
         element.setSelectionRange(this.selection.start, this.selection.end);
@@ -92,13 +170,13 @@
       Page.render();
     }
     handleFormat(e) {
-      if (this.tx.isBusy || this.previewing) return false;
+      if (this.busy || this.previewing) return false;
       this.applyEdit(ProfileEditor.format(this.editBio, this.selection.start, this.selection.end, e.currentTarget.getAttribute("data-format")));
       return false;
     }
     handleBioKey(e) {
       this.handleBioSelection(e);
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || this.tx.isBusy || e.isComposing) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || this.busy || e.isComposing) return;
       var key = e.key.toLowerCase();
       if (key === "b" || key === "i") {
         e.preventDefault();
@@ -108,22 +186,22 @@
     handlePreview() { this.previewing = true; this.linkOpen = false; Page.render(); return false; }
     handleWrite() { this.previewing = false; this.restoreSelection = true; Page.render(); return false; }
     handleLinkToggle() {
-      if (this.tx.isBusy || this.previewing) return false;
+      if (this.busy || this.previewing) return false;
       this.linkOpen = !this.linkOpen;
       this.linkUrl = "";
       this.restoreSelection = !this.linkOpen;
       Page.render();
       return false;
     }
-    handleLinkUrlInput(e) { if (!this.tx.isBusy) { this.linkUrl = e.target.value; Page.render(); } }
-    handleLinkNode(element) { if (!this.tx.isBusy) element.focus(); }
+    handleLinkUrlInput(e) { if (!this.busy) { this.linkUrl = e.target.value; Page.render(); } }
+    handleLinkNode(element) { if (!this.busy) element.focus(); }
     handleLinkKey(e) {
       if (e.key === "Enter") { e.preventDefault(); this.handleInsertLink(); }
       else if (e.key === "Escape") { e.preventDefault(); this.handleLinkToggle(); }
     }
     handleInsertLink() {
       var href = ProfileMarkdown.safeHref(this.linkUrl);
-      if (this.tx.isBusy || this.previewing || !href) return false;
+      if (this.busy || this.previewing || !href) return false;
       this.linkOpen = false;
       this.applyEdit(ProfileEditor.link(this.editBio, this.selection.start, this.selection.end, href));
       return false;
@@ -131,23 +209,122 @@
     bioBytes() { return new TextEncoder().encode(this.editBio).length; }
     validationMessage() {
       if (this.bioBytes() > 512) return "Your bio is too long. Shorten it to 512 bytes, including formatting.";
+      if (this.needsUpload) return "";
+      if (window.EpixAvatar?.isLockr?.(this.editAvatar) && !EpixAvatar.isProfilePicture(this.editAvatar)) return "Use a valid xID Lockr photo link.";
       if (new TextEncoder().encode(this.editAvatar).length > 256) return "Your avatar URL is too long. Use a URL of 256 bytes or fewer.";
       return "";
     }
 
+    canSave() {
+      if (this.photoOnly && !this.photo && this.editAvatar === this.page.avatar) return false;
+      return this.editing && this.page.isOwner() && !this.page.profileLoading && !this.page.profileError &&
+        !this.busy && !this.needsIdentity && !this.validationMessage();
+    }
+
     handleSave() {
-      var self = this, page = this.page;
-      if (!this.editing || !page.isOwner() || page.profileLoading || page.profileError || this.tx.isBusy || this.validationMessage()) return false;
-      this.tx.run("updateProfile", [page.name, page.tld, this.editAvatar, this.editBio], function () {
-        self.editing = false;
-        self.restoreEditFocus = true;
-        page.loadProfile();
+      if (!this.canSave()) return false;
+      if (!this.needsUpload) {
+        this.saveProfile();
+        return false;
+      }
+      this.photoAction("Publishing photo…", () => ProfileAvatar.publishPhoto(this.directory, this.photo), file => {
+        this.localPhotoUrl = file.published ? "" : file.url;
+        if (file.published) this.attachPhoto(file.url);
       });
       return false;
     }
 
+    // A local signature is enough to seed the picture, but the user must
+    // decide whether to put the link on chain before another peer has a copy.
+    handleUseLocalPhoto() {
+      if (this.localPhotoUrl && this.needsUpload && this.canSave()) this.attachPhoto(this.localPhotoUrl);
+      return false;
+    }
+
+    attachPhoto(url) {
+      // Reuse the verified reference if the wallet declines and the user retries.
+      this.editAvatar = url;
+      this.photoAttached = true;
+      if (this.canSave()) this.saveProfile();
+    }
+
+    saveProfile() {
+      var self = this, page = this.page;
+      var bio = this.photoOnly ? page.bio : this.editBio;
+      this.tx.run("updateProfile", [page.name, page.tld, this.editAvatar, bio], function () {
+        self.clearPhoto();
+        self.editing = false;
+        self.restoreEditFocus = true;
+        page.loadProfile();
+      });
+    }
+
+    photoPreview() {
+      if (this.photo) return h("img.avatar", { key: "preview", src: this.photo, alt: "Cropped photo preview" });
+      if (this.editAvatar && this.editAvatar === this.page.avatar) return ProfileAvatar.render(this.editAvatar, "Current profile picture");
+      return h("div.avatar-empty", "?");
+    }
+    photoPicker() {
+      if (!this.canChoosePhoto) return null;
+      var disabled = this.busy || this.page.profileLoading || !!this.page.profileError;
+      var label = this.page.avatar ? "Change photo" : "Add photo";
+      if (this.editing) label = this.photo || this.editAvatar ? "Replace photo" : "Choose photo";
+      return h("label.btn.btn-sm.btn-soft-accent.photo-picker", { classes: { disabled: disabled } }, [
+        label,
+        h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", id: "profile-photo",
+          onchange: this.handlePhoto, disabled: disabled, "aria-describedby": this.editing ? "photo-help" : undefined })
+      ]);
+    }
+    renderPhoto() {
+      var canRestore = !this.photoOnly && (this.photo || this.editAvatar !== this.page.avatar);
+      return h("div.stack-sm.profile-photo", { key: "photo" }, [
+        h("div.field", "Profile picture"),
+        h("div.row-gap", [
+          this.photoPreview(),
+          this.photoPicker(),
+          this.photo || this.editAvatar ? h("button.btn.btn-sm", { type: "button", onclick: this.handleRemovePhoto, disabled: this.busy }, "Remove photo") : null,
+          canRestore ? h("button.btn.btn-ghost.btn-sm", { type: "button", onclick: this.handleUndoPhoto, disabled: this.busy }, "Restore link") : null
+        ]),
+        h("p.small.mid", { id: "photo-help", "aria-live": "polite" }, this.photoHelp()),
+        this.localPhotoUrl && this.needsUpload ? h("button.btn.btn-sm", {
+          key: "use-local", type: "button", onclick: this.handleUseLocalPhoto, disabled: !this.canSave(), "aria-describedby": "photo-help"
+        }, "Use locally hosted picture") : null,
+        this.needsIdentity ? h("div.row-gap", { key: "identity" }, [
+          h("button.btn.btn-sm", { type: "button", onclick: this.handleSelectIdentity, disabled: this.busy }, "Choose xID"),
+          h("span.small.mid", "Select the identity linked to " + this.directory + " to publish its picture.")
+        ]) : null,
+        this.photoTask ? h("output.small", { key: "progress" }, this.photoTask.label) : null,
+        this.photoError ? h("p.text-err.small", { key: "photo-error", role: "alert" }, this.photoError) : null,
+        this.canChoosePhoto ? h("details.profile-format-help", [
+          h("summary", "Where are photos stored?"),
+          h("p", "The xID Lockr hosts public pictures. EpixNet fetches and seeds individual pictures as people view them."),
+          h("code", EpixAvatar.profileAddress)
+        ]) : null,
+        !this.photo && !this.photoOnly ? h("details.photo-url", [
+          h("summary", "Use an avatar URL"),
+          h("label.field", { for: "profile-avatar" }, "Avatar URL"),
+          h("input.input", { id: "profile-avatar", type: "text", value: this.editAvatar, placeholder: "https://example.com/avatar.png", oninput: this.handleAvatarInput, disabled: this.busy })
+        ]) : null
+      ]);
+    }
+    photoHelp() {
+      if (this.localPhotoUrl) return "Signed locally. No other peer has confirmed a copy yet. Keep this node online until another peer saves your picture.";
+      if (this.photoAttached) return "Your photo is public on xID Lockr. Confirm the wallet transaction to update your profile.";
+      if (this.needsUpload) return "EpixNet will ask to publish this crop to the public xID Lockr. It replaces any previous upload for this name, even if you decline the wallet request that follows.";
+      if (!this.editAvatar && this.page.avatar) return "Saving removes the link from this profile. Other people may still have copies.";
+      if (!Page.isEmbedded) return "Open xID in EpixNet to upload a photo.";
+      if (!this.canChoosePhoto) return "Photo uploads are available for .epix names.";
+      return "JPEG, PNG or WebP up to 8 MiB. You can preview the square crop before publishing.";
+    }
+    saveLabel() {
+      if (this.tx.isPending) return "Confirming...";
+      if (this.tx.isConfirming) return "Waiting for tx...";
+      if (this.localPhotoUrl && this.needsUpload) return "Retry publishing";
+      return this.needsUpload ? "Publish photo and save" : "Save Profile";
+    }
+
     renderEditor() {
-      var self = this, bytes = this.bioBytes(), busy = this.tx.isBusy;
+      var self = this, bytes = this.bioBytes(), busy = this.busy;
       var tools = [["bold", "Bold"], ["italic", "Italic"], ["heading", "Heading"], ["list", "List"], ["quote", "Quote"], ["code", "Code"]];
       return h("div.profile-editor", { key: "bio-editor" }, [
         h("div.profile-editor-head", [
@@ -196,17 +373,13 @@
       var body;
       if (this.editing && page.isOwner()) {
         body = h("div.stack-sm", [
-          h("div", [
-            h("label.field", { for: "profile-avatar" }, "Avatar URL"),
-            h("input.input", { id: "profile-avatar", type: "text", value: this.editAvatar, placeholder: "https://example.com/avatar.png", oninput: this.handleAvatarInput, disabled: tx.isBusy })
-          ]),
-          this.renderEditor(),
+          this.renderPhoto(),
+          this.photoOnly ? null : this.renderEditor(),
           this.validationMessage() ? h("p.text-err.small", { key: "profile-validation", role: "alert" }, this.validationMessage()) : null,
           page.profileError ? h("div.msg.msg-err", { key: "profile-read-error", role: "alert" }, [page.profileError, h("button.btn.btn-sm", { type: "button", onclick: this.handleRetry }, "Retry profile")]) : null,
           h("div.row-gap", [
-            h("button.btn.btn-primary", { type: "button", onclick: this.handleSave, disabled: tx.isBusy || !!this.validationMessage() || page.profileLoading || !!page.profileError },
-              tx.isPending ? "Confirming..." : tx.isConfirming ? "Waiting for tx..." : "Save Profile"),
-            h("button.btn", { type: "button", onclick: this.handleCancel, disabled: tx.isBusy }, "Cancel")
+            h("button.btn.btn-primary", { type: "button", onclick: this.handleSave, disabled: !this.canSave() }, this.saveLabel()),
+            h("button.btn", { type: "button", onclick: this.handleCancel, disabled: this.busy }, "Cancel")
           ]),
           txLine("Tx: ", tx),
           errLine(tx)
@@ -224,9 +397,12 @@
         ]);
       }
       return h("div.card", { key: "profile" }, [
-        h("div.card-head-inline", [
+        h("div.card-head-inline.profile-head", [
           h("h2", "Profile"),
-          page.isOwner() && !this.editing ? h("button.btn.btn-ghost.btn-sm", { type: "button", onclick: this.handleEdit, afterCreate: this.handleEditNode, afterUpdate: this.handleEditNode, disabled: page.profileLoading || !!page.profileError }, "Edit") : null
+          page.isOwner() && !this.editing ? h("div.row-gap", [
+            this.photoPicker(),
+            h("button.btn.btn-ghost.btn-sm", { type: "button", onclick: this.handleEdit, afterCreate: this.handleEditNode, afterUpdate: this.handleEditNode, disabled: page.profileLoading || !!page.profileError }, "Edit")
+          ]) : null
         ]),
         body
       ]);
@@ -919,7 +1095,7 @@
 
     beginRead(key) { this.reads[key] = ++this.readSeq; return this.readSeq; }
     isCurrent(key, token) { return this.reads[key] === token; }
-    leave() { this.reads = {}; }
+    leave() { this.reads = {}; this.profile.clearPhoto(); }
     handleRetry() { this.enter(this.tld, this.name, this.linkIdentityParam); return false; }
 
     enter(tld, name, linkParam) {
