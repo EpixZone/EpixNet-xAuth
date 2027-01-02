@@ -303,7 +303,12 @@
         !this.photo && !this.photoOnly ? h("details.photo-url", [
           h("summary", "Use an avatar URL"),
           h("label.field", { for: "profile-avatar" }, "Avatar URL"),
-          h("input.input", { id: "profile-avatar", type: "text", value: this.editAvatar, placeholder: "https://example.com/avatar.png", oninput: this.handleAvatarInput, disabled: this.busy })
+          h("input.input", { id: "profile-avatar", type: "text", value: this.editAvatar, placeholder: "https://example.com/avatar.png",
+            "aria-describedby": "avatar-url-help", oninput: this.handleAvatarInput, disabled: this.busy }),
+          h("p.profile-format-help", { id: "avatar-url-help" }, [
+            "Use a direct HTTPS image link from Gravatar (", h("code", "gravatar.com/avatar/…"), ") or another public image host. ",
+            "Open it in a private window to check that it shows just your photo. Saving publishes the URL on-chain and costs gas."
+          ])
         ]) : null
       ]);
     }
