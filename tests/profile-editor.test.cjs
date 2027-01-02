@@ -137,6 +137,21 @@ test('UTF-8 bio limits allow exactly 512 bytes and block 513 without truncating'
   }
 });
 
+test('the avatar URL field explains how to check an image before paying gas', () => {
+  const { profile, writes } = setup();
+  profile.handleEdit();
+  const editor = profile.render();
+  const field = element(editor, 'profile-avatar');
+  assert.ok(field.properties['aria-describedby']);
+  const help = text(element(editor, field.properties['aria-describedby']));
+  assert.match(help, /Gravatar/);
+  assert.match(help, /\/avatar\//);
+  assert.match(help, /private window/);
+  assert.match(help, /on-chain/);
+  assert.match(help, /gas/);
+  assert.equal(writes.length, 0);
+});
+
 test('avatar limits count UTF-8 bytes and block oversized saves', () => {
   const { profile, writes } = setup(); profile.handleEdit();
   profile.handleAvatarInput({ target: { value: 'é'.repeat(128) } });
