@@ -3,7 +3,9 @@
   var SIZE = 56; // Largest .avatar in css/all.css.
   var MAX_SAMPLE_SIDE = 512;
   var PNG_PREFIX = "data:image/png;base64,";
-  var MAX_PHOTO_BYTES = 256 * 1024;
+  // The xID Lockr counts avatar.png and content.json together. Reserve
+  // 13 KiB of its 263 KiB limit for the hybrid proof and linked signer pins.
+  var MAX_PHOTO_BYTES = 250 * 1024;
   var KEY = "xid.avatar-thumbnails.v1";
   var LIMIT = 32;
   var LIFETIME = 24 * 60 * 60 * 1000;

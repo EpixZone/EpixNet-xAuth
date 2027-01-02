@@ -368,6 +368,24 @@ test('the square preview stays local and can be replaced, restored or discarded'
   assert.deepEqual(writes, []);
 });
 
+test('the photo crop leaves room for the signed Lockr manifest', async () => {
+  const limit = 250 * 1024;
+  for (const size of [limit, limit + 1, 256 * 1024]) {
+    const {c, profile, choose, crops, calls, writes} = photoEditor();
+    const first = 'data:image/png;base64,' + Buffer.alloc(size).toString('base64');
+    const canvas = c.document.createElement;
+    c.document.createElement = () => ({
+      ...canvas(),
+      toDataURL() { return this.width === 256 ? first : PHOTO_PREVIEW; }
+    });
+    await choose();
+    assert.deepEqual(crops.map(crop => crop.at(-1)), size === limit ? [256] : [256, 224]);
+    assert.equal(profile.photo, size === limit ? first : PHOTO_PREVIEW);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(writes, []);
+  }
+});
+
 test('unsupported or oversized files never reach the image decoder', async () => {
   const {profile, bitmap, choose, calls} = photoEditor();
   await choose(new Blob(['<svg/>'], {type: 'image/png'}));
